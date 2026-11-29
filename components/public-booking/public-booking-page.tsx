@@ -1,5 +1,8 @@
 "use client";
 
+import { CustomerSessionProvider } from "@/components/auth/customer-session-provider";
+import { CustomerAppointments } from "@/components/customer-appointments/customer-appointments";
+
 import { skipToken, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { CalendarDays, Clock3, UserRound, UsersRound } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
@@ -338,7 +341,10 @@ export function PublicBookingPage({ slug }: { slug: string }) {
       <header>
         <h1 className="text-3xl font-bold tracking-tight">Reservar un turno</h1>
       </header>
-      <CustomerAccount key={slug} slug={slug} />
+      <CustomerSessionProvider slug={slug}>
+        <CustomerAccount />
+        <CustomerAppointments timezone={profile.data?.business.timezone} />
+      </CustomerSessionProvider>
       {profile.isPending ? (
         <BookingLoading label="Cargando negocio…" />
       ) : isBookingUnavailable(profile.error) || profile.data?.enabled === false ? (

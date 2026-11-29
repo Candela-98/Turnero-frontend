@@ -57,8 +57,25 @@ it.each(["google", "me", "logout"])("rejects other methods for %s", async action
   expect((await PATCH(new Request(`${origin}/api/backend/${prefix}${action}`, { method: "PATCH", headers: { origin } }), context(action))).status).toBe(405);
   expect(fetch).not.toHaveBeenCalled();
 });
-it("does not enable future appointment endpoints", async () => {
+const appointmentsPath = "api/v1/customer/businesses/studio/appointments";
+const appointmentsContext = { params: Promise.resolve({ path: appointmentsPath.split("/") }) };
+it.each([200, 400, 401, 403, 404, 503])("proxies paginated appointments with no-store on %s", async status => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ data: [], page: {} }, { status, headers: { "cache-control": "public" } }));
+  vi.stubGlobal("fetch", fetch);
+  const response = await GET(new Request(`${origin}/api/backend/${appointmentsPath}?page=2&size=50&sort=starts_at%2Cdesc`, { headers: { cookie: "turnero_customer_session=client; turnero_session=admin" } }), appointmentsContext);
+  expect(response.status).toBe(status);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(fetch.mock.calls[0][0].search).toBe("?page=2&size=50&sort=starts_at%2Cdesc");
+  expect(fetch.mock.calls[0][1].headers.get("cookie")).toContain("turnero_customer_session=client");
+  expect(fetch.mock.calls[0][1].cache).toBe("no-store");
+});
+it("keeps appointment mutations unavailable", async () => {
   const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
-  const response = await GET(new Request(`${origin}/api/backend/api/v1/customer/businesses/studio/appointments`), { params: Promise.resolve({ path: ["api", "v1", "customer", "businesses", "studio", "appointments"] }) });
-  expect(response.status).toBe(404); expect(fetch).not.toHaveBeenCalled();
+  const response = await POST(new Request(`${origin}/api/backend/${appointmentsPath}`, { method: "POST", headers: { origin } }), appointmentsContext);
+  expect(response.status).toBe(405); expect(fetch).not.toHaveBeenCalled();
+});
+it("does not cache appointment transport failures", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
+  const response = await GET(new Request(`${origin}/api/backend/${appointmentsPath}`), appointmentsContext);
+  expect(response.status).toBe(502); expect(response.headers.get("cache-control")).toBe("no-store");
 });
