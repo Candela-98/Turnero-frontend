@@ -1,22 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useState } from "react";
 import { GoogleLoginButton } from "@/components/auth/google-login-button";
 import { Button, InlineAlert } from "@/components/ui";
-import { CustomerSessionStore } from "@/lib/auth/customer-session";
+import { useCustomerSession } from "./customer-session-provider";
 
-export function CustomerAccount({ slug }: { slug: string }) {
-  const [store] = useState(() => new CustomerSessionStore(slug));
-  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
+export function CustomerAccount() {
+  const { store, state } = useCustomerSession();
   const [googleAttempt, setGoogleAttempt] = useState(0);
   const [googleError, setGoogleError] = useState<string | null>(null);
-  useEffect(() => { void store.restore(); return () => store.dispose(); }, [store]);
-  useEffect(() => {
-    const refresh = () => { if (document.visibilityState === "visible") void store.refresh(); };
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => { window.removeEventListener("focus", refresh); document.removeEventListener("visibilitychange", refresh); };
-  }, [store]);
   const signIn = useCallback((token: string) => { setGoogleError(null); void store.signIn(token); }, [store]);
   const pending = ["checking", "signing-in", "signing-out"].includes(state.status);
   return (
