@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appointmentParams, getDayAppointments, toAppointment, type AppointmentDto } from "./api";
+import { appointmentParams, getAppointment, getDayAppointments, toAppointment, type AppointmentDto } from "./api";
 import { businessDate, shiftDay, validDate, clockTime } from "./dates";
 import { getAgendaStaff, appointmentKeys } from "./queries";
 const dto: AppointmentDto = { id: 1, customer_id: 2, staff_member_id: 3, service_offering_id: 4,
@@ -18,6 +18,12 @@ describe("appointments read contract", () => {
   expect(appointmentParams("2026-10-20", filters).get("staff_member_id")).toBe("3");
   expect(appointmentParams("2026-10-20", { staff: "", status: "ALL" }).has("status")).toBe(false);
   expect(appointmentKeys.day(1, "UTC", "2026-10-20", filters)).not.toEqual(appointmentKeys.day(2, "UTC", "2026-10-20", filters));
+ });
+ it("reads detail with the session signal and isolates its cache key from day lists", async () => {
+  const fetch=vi.fn().mockResolvedValue(Response.json(dto));vi.stubGlobal("fetch",fetch);const controller=new AbortController();
+  expect(await getAppointment(1,controller.signal)).toMatchObject({id:1,customerStatus:"INACTIVE",serviceOfferingName:"Servicio no disponible"});
+  expect(fetch.mock.calls[0][0]).toBe("/api/backend/api/v1/appointments/1");expect(fetch.mock.calls[0][1].signal).toBe(controller.signal);
+  expect(appointmentKeys.detail(1,1)[0]).not.toBe(appointmentKeys.day(1,"UTC","2026-10-20",filters)[0]);
  });
  it("reads every day page and passes the same cancellation signal", async () => {
   const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: [dto], page: { number: 0, total_elements: 2, total_pages: 2 } }))

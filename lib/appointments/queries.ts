@@ -1,6 +1,7 @@
 import { getStaffMembers } from "@/lib/staff-members/api";
 import type { AgendaFilters } from "./api";
 export const appointmentKeys = {
+  detail: (businessId: number | undefined, id: number | null) => ["appointment-detail", businessId, id] as const,
   day: (businessId: number | undefined, timezone: string | undefined, date: string, filters: AgendaFilters) => ["appointments", businessId, timezone, date, filters] as const,
   staff: (businessId: number | undefined) => ["staff-members", businessId, "agenda"] as const,
   business: (businessId: number | undefined) => ["agenda-business", businessId] as const,

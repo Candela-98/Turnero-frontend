@@ -398,3 +398,18 @@ it("forwards combined archive and booking filters through the real BFF", async (
    expect(result.status).toBe(504);
   });
  });
+
+describe("appointment detail BFF read", () => {
+ it("cancels the detail upstream request when the client aborts", async () => {
+  vi.stubEnv("TURNERO_API_BASE_URL", "http://localhost:8080");const controller=new AbortController();
+  global.fetch=vi.fn((_url,options)=>new Promise<Response>((_resolve,reject)=>{options!.signal!.addEventListener("abort",()=>reject(new DOMException("Aborted","AbortError")));controller.abort();}));
+  const response=await GET(new Request("http://localhost:3000/api/backend/api/v1/appointments/123",{signal:controller.signal}),routeContext(["api","v1","appointments","123"]));expect(response.status).toBe(504);
+ });
+ it.each([200,401,403,404,503])("forwards detail and session with status %i", async status => {
+  vi.stubEnv("TURNERO_API_BASE_URL", "http://localhost:8080");
+  const body={id:123};const fetch=vi.fn().mockResolvedValue(Response.json(body,{status}));global.fetch=fetch;
+  const response=await GET(new Request("http://localhost:3000/api/backend/api/v1/appointments/123",{headers:{cookie:"turnero_session=opaque"}}),routeContext(["api","v1","appointments","123"]));
+  expect(response.status).toBe(status);expect(await response.json()).toEqual(body);
+  expect(fetch.mock.calls[0][0].pathname).toBe("/api/v1/appointments/123");expect(fetch.mock.calls[0][1].headers.get("cookie")).toBe("turnero_session=opaque");
+ });
+});
