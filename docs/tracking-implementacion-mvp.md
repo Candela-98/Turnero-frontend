@@ -607,3 +607,13 @@ Validaciones previas: lint, TypeScript, 272 unitarios, build aislado; 123 E2E Ag
 Turnos de menos de 30 minutos muestran horario/estado y cliente/servicio en dos filas compactas, con ellipsis cuando hace falta y altura proporcional. Las tarjetas desktop ya no tienen scroll interior; tooltip accesible por hover y foco muestra datos completos y Escape lo cierra. El profesional continúa en la columna. Mobile conserva su presentación.
 
 QA local: lint, TypeScript, 272 unitarios y build aislado aprobados. Suite Agenda/Auth de 123 E2E aprobada antes de ampliar el formato compacto a duraciones intermedias; posteriormente 18 E2E de intervalos, selector y tarjetas aprobados, incluyendo 15/20/30 minutos en tres columnas, foco, hover y axe. Captura y prueba local revisadas por el usuario. Ajuste incorporado al PR frontend #21; integración pendiente.
+
+### TURN-73 — Detalle real de turno (2026-11-12)
+
+Implementación local en `feature/TURN-73-appointment-detail` basada en `origin/dev` con PR #21 integrado. Enlaces de Agenda abren panel lateral desktop / pantalla completa mobile mediante parámetro `appointment`; recarga, historial, filtros y foco conservados. GET por ID usa el DTO enriquecido y una clave separada por negocio/ID; se muestran referencias históricas, fechas en zona del negocio, precio y duración del turno, estado, origen y notas. Sin acciones de escritura ni cambios de backend.
+
+El panel destaca fecha, horario y estado. Agrupa cliente, servicio y profesional, con duración, precio y origen en una franja secundaria. La sección Notas indica si faltan las del cliente o las internas, muestra un mensaje único cuando faltan ambas y conserva el motivo de cancelación cuando existe.
+
+- **QA automática** — Pasaron lint, TypeScript, 279 pruebas unitarias, el build y 21 E2E del detalle en 1440×900, 390×844 y 412×915. Los E2E cubren apertura, recarga, historial, foco, reintento, 401/403/404, referencias históricas, cruce de medianoche y combinaciones de notas. La suite Agenda/Auth de 138 E2E pasó antes de los últimos ajustes. Capturas en `docs/qa/turn-73/` y guía en `docs/pruebas-locales-turn-73.md`.
+- **Validación manual** — Aprobada por el usuario el 15 de diciembre de 2026 tras revisar frontend y backend locales. El detalle se revisó en Brave desktop.
+- **Integración** — Pendiente de revisión e integración mediante PR del frontend contra `dev`.

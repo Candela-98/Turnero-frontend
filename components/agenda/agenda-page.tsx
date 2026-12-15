@@ -19,6 +19,7 @@ import { AgendaDateNav } from "./agenda-date-nav";
 import { AgendaFiltersDialog } from "./agenda-filters";
 import { professionalCondition } from "@/lib/appointments/timeline";
 import { AgendaProfessionals, type AgendaStaffChoice } from "./agenda-professionals";
+import { AppointmentDetail } from "@/components/appointments/appointment-detail";
 import { AgendaResults } from "./agenda-results";
 
 const staffConditionOrder: Record<string,number> = { Inactivo: 1, Eliminado: 2, "No disponible": 3 };
@@ -27,7 +28,9 @@ const subscribeMobile = (notify:()=>void) => { const media=window.matchMedia("(m
 export function AgendaPage() {
   const mobile=useSyncExternalStore(subscribeMobile,mobileSnapshot,()=>false);
   const client=useQueryClient();
+  const sectionRef=useRef<HTMLElement>(null);
   const contextRef=useRef<HTMLDivElement>(null);
+  const openedId=useRef<number|null>(null);
   const nowRef=useRef<HTMLParagraphElement>(null);
   const { business, refreshUser } = useAuth();
   const params = useSearchParams(); const router = useRouter();
@@ -66,9 +69,9 @@ export function AgendaPage() {
   const busy = config.isPending || config.isFetching || interval.isPending || interval.isFetching || hours.isPending || hours.isFetching || day.isPending || day.isFetching;
   const hoursFailed = hours.isError && !config.isError && !interval.isError;
   const hasFilters = Boolean(filters.staff) || filters.status !== "ALL";
-  return <AdminPageSection className="max-w-none">
+  return <AdminPageSection ref={sectionRef} tabIndex={-1} className="max-w-none">
     <AdminPageHeader compact hideOnMobile title="Agenda" description="Consultá los turnos del negocio por día, profesional y estado." />
-    {timezone ? <div ref={contextRef} className="sticky top-[var(--admin-mobile-header-height,4.0625rem)] z-20 mb-4 border-b border-outline-variant bg-surface px-5 py-2 md:static md:mb-5 md:border-0 md:p-0" data-testid="agenda-context-bar">
+    {timezone ? <div ref={contextRef} tabIndex={-1} className="sticky top-[var(--admin-mobile-header-height,4.0625rem)] z-20 mb-4 border-b border-outline-variant bg-surface px-5 py-2 md:static md:mb-5 md:border-0 md:p-0" data-testid="agenda-context-bar">
       <AgendaDateNav mobile={mobile} date={date} today={today} onChange={next => navigate(next)} />
       {!mobile ? <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <AgendaDesktopFilters filters={filters} staff={staff} loading={catalog.isPending || catalog.isFetching} onChange={next=>navigate(date,next)} />
@@ -101,7 +104,10 @@ export function AgendaPage() {
       {catalog.isError ? <InlineAlert tone="error">No pudimos cargar el selector de profesionales. <Button variant="ghost" onClick={() => void catalog.refetch()}>Reintentar selector</Button></InlineAlert> : null}
       {error ? <InlineAlert tone="error">{forbidden ? "No tenés acceso a la agenda." : interval.isError && !config.isError ? "No pudimos cargar el intervalo de agenda." : hoursFailed ? "No pudimos cargar los horarios del negocio." : "No pudimos cargar la agenda completa."}{!forbidden ? <Button variant="ghost" onClick={() => void (config.isError ? config.refetch() : interval.isError ? interval.refetch() : hours.isError ? hours.refetch() : day.refetch())}>{interval.isError && !config.isError ? "Reintentar intervalo" : hoursFailed ? "Reintentar horarios" : "Reintentar agenda"}</Button> : null}</InlineAlert> : busy ?
         <div role="status" aria-label="Cargando agenda completa" className="space-y-4"><Skeleton className="h-32 w-full" /><Skeleton className="h-32 w-full" /></div> : day.data?.length ?
-        <AgendaResults appointments={day.data} timezone={timezone!} date={date} now={now} slotIntervalMinutes={interval.data!} businessHours={selectedHours!} mobileNowRef={nowRef} /> : <EmptyState icon={<CalendarDays />} title={hasFilters ? "No hay coincidencias" : "No hay turnos este día"} description={hasFilters ? "Probá cambiando o limpiando los filtros." : selectedHours?.isClosed ? "El negocio está cerrado en esta fecha." : "Elegí otra fecha para consultar los turnos."} />}
+        <AgendaResults appointments={day.data} timezone={timezone!} date={date} now={now} slotIntervalMinutes={interval.data!} businessHours={selectedHours!} mobileNowRef={nowRef} onOpen={id=>{openedId.current=id;}} /> : <EmptyState icon={<CalendarDays />} title={hasFilters ? "No hay coincidencias" : "No hay turnos este día"} description={hasFilters ? "Probá cambiando o limpiando los filtros." : selectedHours?.isClosed ? "El negocio está cerrado en esta fecha." : "Elegí otra fecha para consultar los turnos."} />}
     </div>
+    <AppointmentDetail rawId={params.get("appointment")} timezone={timezone} onClose={()=>{
+      if(openedId.current!==null) { router.back(); } else { const next=new URLSearchParams(params.toString());next.delete("appointment");router.replace(`/agenda${next.size?`?${next}`:""}`,{scroll:false}); }
+    }} onRestoreFocus={()=>{ const element=openedId.current===null ? null : Array.from(document.querySelectorAll<HTMLElement>(`[data-appointment-link="${openedId.current}"]`)).find(candidate=>candidate.getClientRects().length>0);(element ?? contextRef.current ?? sectionRef.current)?.focus({preventScroll:true}); }} />
   </AdminPageSection>;
 }

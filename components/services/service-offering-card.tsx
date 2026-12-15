@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 import { Clock3 } from "lucide-react";
 import { Badge } from "@/components/ui";
+import { formatPriceCents } from "@/lib/format/money";
 import type { ServiceOffering } from "@/lib/service-offerings/api";
 
-const priceFormatter = new Intl.NumberFormat("es-AR", { style: "currency", currency: "ARS", maximumFractionDigits: 2 });
 
 export type ServiceOfferingCardProps = { service: ServiceOffering; actions?: ReactNode };
 
@@ -16,7 +16,7 @@ export function ServiceOfferingCard({ service, actions }: ServiceOfferingCardPro
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-4 border-t border-outline-variant pt-3 sm:mt-0 sm:min-w-0 sm:justify-end sm:border-0 sm:pt-0">
         <span className="flex items-center gap-1.5 text-sm text-on-surface-variant"><Clock3 aria-hidden="true" className="size-4" />{service.durationMinutes} min</span>
-        <span className="font-semibold">{priceFormatter.format(service.priceCents / 100)}</span>
+        <span className="font-semibold">{formatPriceCents(service.priceCents)}</span>
         {actions}
       </div>
     </article>

@@ -611,9 +611,78 @@ test("desktop short and regular appointments show their details without inner sc
   }
  }
  expect((await short.boundingBox())!.height).toBeLessThan((await regular.boundingBox())!.height);
- await short.focus();await expect(page.getByRole("tooltip")).toContainText(/María de los Ángeles.*Barba premium/);
+ await short.locator("..").focus();await expect(page.getByRole("tooltip")).toContainText(/María de los Ángeles.*Barba premium/);
  await page.screenshot({path:info.outputPath("agenda-short-card-keyboard.png"),fullPage:false});
  await page.keyboard.press("Escape");await expect(page.getByRole("tooltip")).toHaveCount(0);
  await regular.hover();await expect(page.getByRole("tooltip")).toContainText(/María de los Ángeles.*Barba premium/,{timeout:5000});
  const axe=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa"]).analyze();expect(axe.violations).toEqual([]);
+});
+
+test("appointment detail opens from agenda, reloads and preserves context",async({page},info)=>{
+ await page.route("**/api/backend/api/v1/appointments/1",route=>route.fulfill({json:{...appointments[0],customer_notes:"Nota de prueba",internal_notes:"Nota interna"}}));
+ await page.goto("/agenda?date=2026-10-20");await expect(list(page).getByTestId("agenda-appointment")).toHaveCount(106);
+ const link=list(page).getByRole("link",{name:/Ver detalle:.*Cliente 1/}).first();await link.click();
+ const dialog=page.getByRole("dialog",{name:"Detalle del turno"});await expect(dialog).toBeVisible();await expect(page).toHaveURL(/appointment=1/);
+ await expect(dialog.getByText("Cliente 1",{exact:true})).toBeVisible();await expect(dialog.getByText("Nota de prueba")).toBeVisible();
+ await expect(dialog.getByText("Nota interna")).toBeVisible();await expect(dialog.getByText("Administración",{exact:true})).toBeVisible();
+ await page.screenshot({path:info.outputPath("turn73-detail.png"),fullPage:false});
+ await dialog.getByRole("button",{name:"Cerrar detalle"}).click();await expect(dialog).toHaveCount(0);await expect(page).toHaveURL(/date=2026-10-20/);await expect(page).not.toHaveURL(/appointment=/);
+ await page.goto("/agenda?date=2026-10-20&appointment=1");await expect(dialog.getByText("Cliente 1",{exact:true})).toBeVisible();await page.reload();await expect(dialog.getByText("Cliente 1",{exact:true})).toBeVisible();
+ await dialog.getByRole("button",{name:"Cerrar detalle"}).click();await expect(page).not.toHaveURL(/appointment=/);
+ const axe=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa"]).analyze();expect(axe.violations).toEqual([]);
+});
+
+test("appointment detail distinguishes missing customer and internal notes", async ({ page }) => {
+  const cases = [
+    { customer: null, internal: "Nota interna", expected: ["Sin notas del cliente", "Nota interna"] },
+    { customer: "Preferencia del cliente", internal: null, expected: ["Preferencia del cliente", "Sin notas internas"] },
+    { customer: "  ", internal: null, expected: ["Sin notas del cliente ni internas", "Cancelado a pedido"] },
+  ];
+
+  for (const [index, { customer, internal, expected }] of cases.entries()) {
+    const id = index + 1;
+    await page.route(`**/api/backend/api/v1/appointments/${id}`, route => route.fulfill({ json: {
+      ...appointments[0], id, customer_notes: customer, internal_notes: internal,
+      cancellation_reason: index === 2 ? "Cancelado a pedido" : null,
+    } }));
+    await page.goto(`/agenda?date=2026-10-20&appointment=${id}`);
+    const dialog = page.getByRole("dialog", { name: "Detalle del turno" });
+    for (const text of expected) await expect(dialog.getByText(text, { exact: true })).toBeVisible();
+  }
+});
+
+test("appointment detail handles invalid IDs, missing data and retries",async({page})=>{
+ let fail=true;await page.route("**/api/backend/api/v1/appointments/9",route=>fail?route.fulfill({status:500,json:{message:"Error"}}):route.fulfill({json:{...appointments[0],id:9}}));
+ await page.goto("/agenda?date=2026-10-20&appointment=invalid");let dialog=page.getByRole("dialog",{name:"Detalle del turno"});await expect(dialog.getByText("Turno no encontrado.")).toBeVisible();
+ await dialog.getByRole("button",{name:"Cerrar detalle"}).click();await page.goto("/agenda?date=2026-10-20&appointment=9");dialog=page.getByRole("dialog",{name:"Detalle del turno"});
+ await expect(dialog.getByText("No pudimos cargar el turno.")).toBeVisible();fail=false;await dialog.getByRole("button",{name:"Reintentar detalle"}).click();await expect(dialog.getByText("Cliente 1",{exact:true})).toBeVisible();
+});
+
+test("appointment detail distinguishes forbidden and missing records",async({page})=>{
+ await page.route("**/api/backend/api/v1/appointments/404",route=>route.fulfill({status:404,json:{message:"Missing"}}));
+ await page.route("**/api/backend/api/v1/appointments/403",route=>route.fulfill({status:403,json:{message:"Forbidden"}}));
+ await page.goto("/agenda?date=2026-10-20&appointment=404");const dialog=page.getByRole("dialog",{name:"Detalle del turno"});
+ await expect(dialog.getByText("Turno no encontrado.")).toBeVisible();await expect(page).toHaveURL(/appointment=404/);
+ await page.goto("/agenda?date=2026-10-20&appointment=403");await expect(dialog.getByText("No tenés acceso a este turno.")).toBeVisible();await expect(page).toHaveURL(/appointment=403/);
+});
+
+test("appointment detail refreshes an expired session",async({page})=>{
+ await page.route("**/api/backend/api/v1/appointments/1",async route=>{await session(page,true);await route.fulfill({status:401,json:{message:"Unauthorized"}});});
+ await page.goto("/agenda?date=2026-10-20&appointment=1");await expect(page).toHaveURL(/login/);
+});
+
+test("appointment detail supports browser history and restores focus",async({page})=>{
+ await page.route("**/api/backend/api/v1/appointments/1",route=>route.fulfill({json:appointments[0]}));
+ await page.goto("/agenda?date=2026-10-20&status=PENDING");await expect(list(page).getByTestId("agenda-appointment").first()).toBeVisible();
+ const link=list(page).getByRole("link",{name:/Ver detalle:.*Cliente 1/}).first();await link.click();const dialog=page.getByRole("dialog",{name:"Detalle del turno"});await expect(dialog).toBeVisible();
+ await page.goBack();await expect(dialog).toHaveCount(0);await expect(page).toHaveURL(/status=PENDING/);await page.goForward();await expect(dialog).toBeVisible();
+ await page.keyboard.press("Escape");await expect(dialog).toHaveCount(0);await expect(page).toHaveURL(/status=PENDING/);await expect(link).toBeFocused();
+});
+
+test("appointment detail shows historical references and overnight end",async({page})=>{
+ await page.route("**/api/backend/api/v1/appointments/106",route=>route.fulfill({json:appointments[105]}));
+ await page.goto("/agenda?date=2026-10-20&appointment=106");const dialog=page.getByRole("dialog",{name:"Detalle del turno"});
+ await expect(dialog.getByText("Profesional histórico eliminado · Eliminado",{exact:true})).toBeVisible();
+ await expect(dialog.getByText("23:30 – 00:30 (+1 día)",{exact:true})).toBeVisible();
+ await expect(dialog.getByText("Corte y cuidado · Inactivo",{exact:true})).toBeVisible();
 });

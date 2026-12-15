@@ -15,6 +15,7 @@ export type Appointment = {
   startsAt: string; endsAt: string; durationMinutes: number; priceCents: number;
   status: AppointmentStatus; source: AppointmentDto["source"];
   customerName: string; staffMemberName: string; serviceOfferingName: string;
+  customerStatus: string | null; serviceOfferingStatus: string | null;
   staffMemberStatus: string | null; staffMemberDeletedAt: string | null; staffMemberAvailable: boolean;
   customerNotes: string | null; internalNotes: string | null; cancellationReason: string | null;
 };
@@ -26,6 +27,7 @@ export function toAppointment(dto: AppointmentDto): Appointment {
     startsAt: dto.starts_at, endsAt: dto.ends_at, durationMinutes: dto.duration_minutes, priceCents: dto.price_cents,
     status: dto.status, source: dto.source, customerName: referenceName(dto.customer, "Cliente no disponible"),
     staffMemberName: referenceName(dto.staff_member, "Profesional no disponible"), serviceOfferingName: referenceName(dto.service_offering, "Servicio no disponible"),
+    customerStatus: dto.customer.status, serviceOfferingStatus: dto.service_offering.status,
     staffMemberStatus: dto.staff_member.status, staffMemberDeletedAt: dto.staff_member.deleted_at ?? null, staffMemberAvailable: dto.staff_member.available,
     customerNotes: dto.customer_notes, internalNotes: dto.internal_notes, cancellationReason: dto.cancellation_reason };
 }
@@ -55,4 +57,8 @@ export async function getDayAppointments(date: string, filters: AgendaFilters, s
   }
   if (appointments.length !== expectedTotal) throw new Error("No se pudo completar la agenda. Reintentá.");
   return appointments;
+}
+
+export async function getAppointment(id: number, signal?: AbortSignal) {
+  return toAppointment(await apiFetch<AppointmentDto>(`/api/v1/appointments/${id}`, { signal }));
 }
