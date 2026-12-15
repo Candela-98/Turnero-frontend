@@ -616,4 +616,4 @@ El panel destaca fecha, horario y estado. Agrupa cliente, servicio y profesional
 
 - **QA automática** — Pasaron lint, TypeScript, 279 pruebas unitarias, el build y 21 E2E del detalle en 1440×900, 390×844 y 412×915. Los E2E cubren apertura, recarga, historial, foco, reintento, 401/403/404, referencias históricas, cruce de medianoche y combinaciones de notas. La suite Agenda/Auth de 138 E2E pasó antes de los últimos ajustes. Capturas en `docs/qa/turn-73/` y guía en `docs/pruebas-locales-turn-73.md`.
 - **Validación manual** — Aprobada por el usuario el 15 de diciembre de 2026 tras revisar frontend y backend locales. El detalle se revisó en Brave desktop.
-- **Integración** — Pendiente de revisión e integración mediante PR del frontend contra `dev`.
+- **Integración** — [PR #26 del frontend contra `dev`](https://github.com/Candela-98/Turnero-frontend/pull/26) abierto y pendiente de revisión.
