@@ -6,7 +6,7 @@ import type { getStaffMembers, StaffMember } from "./api";
 import { staffMemberKeys } from "./queries";
 
 export const staffServiceKeys = {
-  selection: (businessId: number, staffId: number) => ["staff-services", businessId, staffId] as const,
+  selection: (businessId: number | undefined, staffId: number) => ["staff-services", businessId, staffId] as const,
   catalog: (businessId: number, filters: ServiceFilters) => [...serviceOfferingKeys.list(businessId), filters] as const,
 };
 function affectedKeys(businessId: number, staffId: number, serviceIds: readonly number[]): QueryKey[] {

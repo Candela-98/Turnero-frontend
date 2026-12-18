@@ -617,3 +617,15 @@ El panel destaca fecha, horario y estado. Agrupa cliente, servicio y profesional
 - **QA automática** — Pasaron lint, TypeScript, 279 pruebas unitarias, el build y 21 E2E del detalle en 1440×900, 390×844 y 412×915. Los E2E cubren apertura, recarga, historial, foco, reintento, 401/403/404, referencias históricas, cruce de medianoche y combinaciones de notas. La suite Agenda/Auth de 138 E2E pasó antes de los últimos ajustes. Capturas en `docs/qa/turn-73/` y guía en `docs/pruebas-locales-turn-73.md`.
 - **Validación manual** — Aprobada por el usuario el 15 de diciembre de 2026 tras revisar frontend y backend locales. El detalle se revisó en Brave desktop.
 - **Integración** — [PR #26 del frontend contra `dev`](https://github.com/Candela-98/Turnero-frontend/pull/26) abierto y pendiente de revisión.
+
+### TURN-71 — Disponibilidad real de turnos
+
+El selector de fecha, profesional, servicio y horario está preparado para incorporarse dentro de los formularios de alta (TURN-72) y edición (TURN-74), siguiendo el flujo de Crear turno de Stitch. La edición puede precargar los datos del turno y usar `exclude_appointment_id`.
+
+La consulta diaria usa el BFF y el contrato de TURN-92. Conserva los offsets originales, aísla las consultas por negocio y selección, cancela las anteriores y distingue carga, falta de horarios y errores recuperables.
+
+### TURN-72 — Alta administrativa de turnos
+
+Nuevo turno abre un panel lateral en escritorio y ocupa la pantalla en móvil. El formulario combina el selector de TURN-71, búsqueda paginada de clientes activos con selección directa en los resultados, cliente rápido, estado inicial y notas. El POST usa TURN-105. Los conflictos revalidan disponibilidad o asignaciones y conservan los demás campos. Tras el alta, Agenda muestra la fecha guardada y actualiza las consultas afectadas.
+
+QA manual con Brave y PostgreSQL local. Se verificaron cliente existente pendiente, cliente rápido confirmado, servicios de 15 minutos y un conflicto real entre dos pestañas que conservó el formulario y retiró el slot ocupado.
