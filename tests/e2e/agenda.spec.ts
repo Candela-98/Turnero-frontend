@@ -44,7 +44,8 @@ test("loads every page, all statuses, overlapping slots and historical professio
   await expect(results.getByText("Cliente 1", { exact: true })).toBeVisible();
   await expect(results.getByText("Cliente 2", { exact: true })).toBeVisible();
   await expect(results.getByText("(+1 día)", { exact: false }).first()).toHaveText(/23:30.*00:30.*\(\+1 día\)/);
-  await expect(page.getByRole("button", { name: "Nuevo turno" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Nuevo turno" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Consultar disponibilidad" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Semana", exact: true })).toHaveCount(0);
   await expectAdminViewport(page);
   await page.screenshot({ path: info.outputPath("agenda-real.png"), fullPage: false });
@@ -624,6 +625,7 @@ test("appointment detail opens from agenda, reloads and preserves context",async
  const link=list(page).getByRole("link",{name:/Ver detalle:.*Cliente 1/}).first();await link.click();
  const dialog=page.getByRole("dialog",{name:"Detalle del turno"});await expect(dialog).toBeVisible();await expect(page).toHaveURL(/appointment=1/);
  await expect(dialog.getByText("Cliente 1",{exact:true})).toBeVisible();await expect(dialog.getByText("Nota de prueba")).toBeVisible();
+ await expect(dialog.getByRole("button", { name: "Consultar disponibilidad" })).toHaveCount(0);
  await expect(dialog.getByText("Nota interna")).toBeVisible();await expect(dialog.getByText("Administración",{exact:true})).toBeVisible();
  await page.screenshot({path:info.outputPath("turn73-detail.png"),fullPage:false});
  await dialog.getByRole("button",{name:"Cerrar detalle"}).click();await expect(dialog).toHaveCount(0);await expect(page).toHaveURL(/date=2026-10-20/);await expect(page).not.toHaveURL(/appointment=/);
@@ -685,4 +687,152 @@ test("appointment detail shows historical references and overnight end",async({p
  await expect(dialog.getByText("Profesional histórico eliminado · Eliminado",{exact:true})).toBeVisible();
  await expect(dialog.getByText("23:30 – 00:30 (+1 día)",{exact:true})).toBeVisible();
  await expect(dialog.getByText("Corte y cuidado · Inactivo",{exact:true})).toBeVisible();
+});
+
+test.describe("TURN-71 y TURN-72", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/customers?*", route => route.fulfill({ json: {
+      data: [{ id: 2, name: "Ana Pérez", status: "ACTIVE" }],
+      page: { number: 0, size: 20, total_elements: 1, total_pages: 1 },
+    } }));
+    await page.route("**/staff-members/*/service-offerings", route => route.fulfill({ json: [
+      { id: 1, name: "Corte", status: "ACTIVE", duration_minutes: 30, price_cents: 5000 },
+    ] }));
+  });
+
+  for (const mode of ["existing", "quick"] as const) {
+    test(`crea un turno con cliente ${mode} y conserva el formulario ante conflicto`, async ({ page }) => {
+      const date = "2026-10-21";
+      let conflict = mode === "quick";
+      let saved = false;
+      let posts = 0;
+      await page.route("**/availability/slots?*", route => {
+        const params = new URL(route.request().url()).searchParams;
+        expect(params.get("date")).toBe(date);
+        expect(params.get("staff_member_id")).toBe("1");
+        expect(params.get("service_offering_id")).toBe("1");
+        const times = conflict || mode === "existing" ? ["14:00", "15:00"] : ["15:00"];
+        return route.fulfill({ json: {
+          date, timezone: "America/Argentina/Buenos_Aires", staff_member_id: 1, service_offering_id: 1,
+          slots: times.map(time => ({ starts_at: `${date}T${time}:00-03:00`,
+            ends_at: `${date}T${time.slice(0, 2)}:30:00-03:00`, available: true })),
+        } });
+      });
+      await page.route("**/appointments?*", route => route.fulfill({ json: {
+        data: saved ? [{ ...appointments[0], id: 999, starts_at: `${date}T15:00:00-03:00`, ends_at: `${date}T15:30:00-03:00`,
+          customer: { ...appointments[0].customer, name: "Cliente del alta" } }] : [],
+        page: { number: 0, size: 100, total_elements: Number(saved), total_pages: Number(saved) },
+      } }));
+      await page.route("**/appointments", async route => {
+        posts++;
+        const body = route.request().postDataJSON();
+        expect(body.starts_at).toMatch(/-03:00$/);
+        expect(body).not.toHaveProperty("duration_minutes");
+        expect(body).not.toHaveProperty("price_cents");
+        expect(body).not.toHaveProperty("source");
+        if (mode === "quick") {
+          expect(body.customer).toMatchObject({ name: "Cliente rápido", phone_number: "1112345678" });
+          expect(body).not.toHaveProperty("customer_id");
+          expect(body.status).toBe("CONFIRMED");
+        } else {
+          expect(body.customer_id).toBe(2);
+          expect(body).not.toHaveProperty("customer");
+          expect(body.status).toBe("PENDING");
+        }
+        if (conflict) {
+          conflict = false;
+          await route.fulfill({ status: 409, json: { code: "SLOT_UNAVAILABLE" } });
+          return;
+        }
+        saved = true;
+        await route.fulfill({ status: 201, json: {
+          id: 999, staffMemberId: 1, status: body.status, startsAt: body.starts_at.slice(0, 19),
+          durationMinutes: 30, priceCents: 5000,
+        } });
+      });
+      await page.goto(`/agenda?date=${date}&staff=1&status=COMPLETED`);
+      await page.getByRole("button", { name: "Nuevo turno", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: "Nuevo turno" });
+      const save = dialog.getByRole("button", { name: "Crear turno", exact: true });
+      await save.click();
+      await expect(dialog.getByText("Elegí un horario disponible.", { exact: true })).toBeVisible();
+      if (mode === "quick") {
+        await dialog.getByRole("button", { name: "Cliente rápido" }).click();
+        await dialog.getByRole("textbox", { name: "Nombre", exact: true }).fill("Cliente rápido");
+        await dialog.getByRole("textbox", { name: "Teléfono", exact: true }).fill("1112345678");
+        await dialog.getByRole("combobox", { name: "Estado inicial" }).selectOption("CONFIRMED");
+      } else {
+        await dialog.getByRole("combobox", { name: "Elegí un cliente" }).selectOption("2");
+      }
+      await dialog.getByRole("combobox", { name: "Servicio", exact: true }).selectOption("1");
+      await dialog.getByText("14:00 – 14:30", { exact: true }).click();
+      await save.click();
+      if (mode === "quick") {
+        await expect(dialog.getByText("Ese horario ya no está disponible. Elegí otro.")).toBeVisible();
+        await expect(dialog.getByRole("textbox", { name: "Nombre", exact: true })).toHaveValue("Cliente rápido");
+        await expect(dialog.getByRole("radio", { name: "14:00 – 14:30" })).toHaveCount(0);
+        await dialog.getByText("15:00 – 15:30", { exact: true }).click();
+        await save.click();
+      }
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText("Turno creado", { exact: true })).toBeVisible();
+      await expect(list(page).getByText("Cliente del alta")).toBeVisible();
+      await expect(page).not.toHaveURL(/status=COMPLETED/);
+      expect(posts).toBe(mode === "quick" ? 2 : 1);
+      await expectAdminViewport(page);
+    });
+  }
+  test("refresca una asignación inválida y evita el doble envío al reintentar", async ({ page }) => {
+    const date = "2026-10-21";
+    let posts = 0;
+    let release!: () => void;
+    const responseGate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/availability/slots?*", route => route.fulfill({ json: {
+      date, timezone: "America/Argentina/Buenos_Aires", staff_member_id: 1, service_offering_id: 1,
+      slots: [{ starts_at: `${date}T14:00:00-03:00`, ends_at: `${date}T14:30:00-03:00`, available: true }],
+    } }));
+    let servicesReads = 0;
+    await page.route("**/staff-members/*/service-offerings", route => {
+      servicesReads++;
+      return route.fulfill({ json: [{ id: 1, name: "Corte", status: "ACTIVE" }] });
+    });
+    await page.route("**/appointments", async route => {
+      posts++;
+      if (posts === 1) {
+        await route.fulfill({ status: 409, json: { code: "STAFF_SERVICE_MISMATCH" } });
+      } else if (posts === 2) {
+        await route.abort("failed");
+      } else {
+        await responseGate;
+        await route.fulfill({ status: 201, json: { id: 999, staffMemberId: 1, status: "PENDING", startsAt: `${date}T14:00:00` } });
+      }
+    });
+    await page.goto(`/agenda?date=${date}&staff=1`);
+    const trigger = page.getByRole("button", { name: "Nuevo turno", exact: true });
+    await trigger.click();
+    const dialog = page.getByRole("dialog", { name: "Nuevo turno" });
+    await dialog.getByRole("combobox", { name: "Elegí un cliente" }).selectOption("2");
+    await dialog.getByRole("combobox", { name: "Servicio", exact: true }).selectOption("1");
+    const slot = dialog.getByText("14:00 – 14:30", { exact: true });
+    const save = dialog.getByRole("button", { name: "Crear turno", exact: true });
+    await slot.click();
+    await save.click();
+    await expect(dialog.getByText("El profesional ya no ofrece ese servicio.")).toBeVisible();
+    await expect.poll(() => servicesReads).toBeGreaterThan(1);
+    await expect(dialog.getByRole("radio", { name: "14:00 – 14:30" })).not.toBeChecked();
+    await slot.click();
+    await save.click();
+    await expect(dialog.getByText(/No pudimos confirmar el alta/)).toBeVisible();
+    await expect(dialog.getByRole("combobox", { name: "Elegí un cliente" })).toHaveValue("2");
+    try {
+      await save.dblclick();
+      await expect(dialog.getByRole("button", { name: "Guardando…" })).toBeDisabled();
+      expect(posts).toBe(3);
+    } finally {
+      release();
+    }
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+
 });

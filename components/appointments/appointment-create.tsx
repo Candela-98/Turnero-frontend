@@ -1,0 +1,256 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
+
+import { useAuth } from "@/components/auth/auth-provider";
+import { Button, ConfirmDiscardDialog, InlineAlert, Input, ResponsiveDialog, Select, Textarea } from "@/components/ui";
+import { ApiError } from "@/lib/api/client";
+import type { AppointmentSlot, AvailabilitySelection } from "@/lib/appointments/availability";
+import { createAppointment, type CreatedAppointment, type InitialAppointmentStatus } from "@/lib/appointments/create";
+import { getCustomers } from "@/lib/customers/api";
+import { customerKeys } from "@/lib/customers/queries";
+import { staffServiceKeys } from "@/lib/staff-members/service-queries";
+import { AppointmentAvailability } from "./appointment-availability";
+
+type Props = {
+  date: string;
+  staffMemberId?: number;
+  onCreated: (appointment: CreatedAppointment) => void;
+};
+
+export function AppointmentCreate(props: Props) {
+  const [open, setOpen] = useState(false);
+  return <AppointmentCreateDialog {...props} open={open} setOpen={setOpen} />;
+}
+
+function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen }: Props & {
+  open: boolean;
+  setOpen: (open: boolean) => void;
+}) {
+  const { business, refreshUser } = useAuth();
+  const client = useQueryClient();
+  const formId = useId();
+  const form = useRef<HTMLFormElement>(null);
+  const submitting = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [discard, setDiscard] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [mode, setMode] = useState<"existing" | "quick">("existing");
+  const [customerId, setCustomerId] = useState(0);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
+  const [status, setStatus] = useState<InitialAppointmentStatus>("PENDING");
+  const [customerNotes, setCustomerNotes] = useState("");
+  const [internalNotes, setInternalNotes] = useState("");
+  const [choice, setChoice] = useState<{ selection: AvailabilitySelection; slot: AppointmentSlot }>();
+  const [error, setError] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const filters = { q: search, page, size: 20, status: "ACTIVE" as const };
+  const customers = useQuery({
+    queryKey: customerKeys.list(business?.id, filters),
+    queryFn: ({ signal }) => getCustomers(filters, signal),
+    enabled: open && !!business && mode === "existing",
+    retry: false,
+  });
+  useEffect(() => {
+    if (customers.error instanceof ApiError && customers.error.status === 401) void refreshUser();
+  }, [customers.error, refreshUser]);
+
+  function close() {
+    if (submitting.current) return;
+    if (dirty) setDiscard(true);
+    else resetAndClose();
+  }
+
+  function resetAndClose() {
+    setOpen(false);
+    setDiscard(false);
+    setDirty(false);
+    setMode("existing");
+    setCustomerId(0);
+    setSearch("");
+    setPage(0);
+    setName("");
+    setPhone("");
+    setEmail("");
+    setStatus("PENDING");
+    setCustomerNotes("");
+    setInternalNotes("");
+    setChoice(undefined);
+    setError("");
+    setErrors({});
+  }
+
+  function showErrors(next: Record<string, string>) {
+    setErrors(next);
+    const field = Object.keys(next)[0];
+    if (field) requestAnimationFrame(() => form.current?.querySelector<HTMLElement>(`[data-appointment-field="${field}"]`)?.focus());
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting.current) return;
+    setError("");
+    const next: Record<string, string> = {};
+    if (mode === "existing" && (!customerId || (customers.isSuccess && !customers.data.data.some(customer => customer.id === customerId)))) next.customer = "Elegí un cliente.";
+    if (mode === "quick") {
+      if (!name.trim() || name.trim().length > 100) next.name = "Ingresá un nombre de hasta 100 caracteres.";
+      if (!phone.trim() || phone.trim().length > 30) next.phone = "Ingresá un teléfono de hasta 30 caracteres.";
+      if (email.trim() && (email.trim().length > 150 || !/^[^\s@]+@[^\s@]+$/.test(email.trim()))) {
+        next.email = "Ingresá un correo válido.";
+      }
+    }
+    if (!choice || Date.parse(choice.slot.startsAt) <= Date.now()) next.slot = "Elegí un horario disponible.";
+    showErrors(next);
+    if (!choice || Object.keys(next).length) return;
+
+    submitting.current = true;
+    setSaving(true);
+    try {
+      const saved = await createAppointment(choice.selection, choice.slot,
+        mode === "existing" ? { id: customerId } : { name, phone, email },
+        status, customerNotes, internalNotes);
+      onCreated(saved);
+      resetAndClose();
+    } catch (failure) {
+      if (failure instanceof ApiError && failure.status === 401) void refreshUser();
+      if (failure instanceof ApiError && ["SLOT_UNAVAILABLE", "STAFF_SERVICE_MISMATCH"].includes(failure.code ?? "")) {
+        setChoice(undefined);
+        const mismatch = failure.code === "STAFF_SERVICE_MISMATCH";
+        setError(mismatch ? "El profesional ya no ofrece ese servicio." : "Ese horario ya no está disponible. Elegí otro.");
+        if (mismatch) {
+          await client.invalidateQueries({ queryKey: staffServiceKeys.selection(business?.id, choice.selection.staffMemberId) });
+        }
+        await client.invalidateQueries({ queryKey: ["appointment-availability", business?.id] });
+        showErrors(mismatch ? { service: "Revisá el servicio." } : { slot: "Elegí otro horario." });
+      } else {
+        const details = failure instanceof ApiError ? failure.details : null;
+        const fieldNames: Record<string, string> = {
+          "customer.name": "name", "customer.phoneNumber": "phone", "customer.email": "email",
+          customerId: "customer", startsAt: "slot", serviceOfferingId: "service",
+        };
+        const fieldErrors: Record<string, string> = {};
+        if (Array.isArray(details)) for (const detail of details) {
+          if (detail && Object.hasOwn(fieldNames, detail.field)) fieldErrors[fieldNames[detail.field]] = "Revisá este dato.";
+        }
+        showErrors(fieldErrors);
+        if (!Object.keys(fieldErrors).length) {
+          setError(failure instanceof ApiError && failure.status < 500
+            ? "Revisá los datos del turno y volvé a intentar."
+            : "No pudimos confirmar el alta. Revisá la agenda antes de volver a guardar.");
+        }
+      }
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  }
+
+  function field(name: string) {
+    return { "data-appointment-field": name, "aria-invalid": !!errors[name],
+      "aria-describedby": errors[name] ? `${formId}-${name}` : undefined };
+  }
+  function message(name: string) {
+    return errors[name] ? <span id={`${formId}-${name}`} className="block text-sm text-error">{errors[name]}</span> : null;
+  }
+
+  return (
+    <>
+      <ResponsiveDialog open={open} onOpenChange={next => { if (next) setOpen(true); else close(); }}
+        title="Nuevo turno" variant="drawer" closeLabel="Cerrar nuevo turno" closeDisabled={saving}
+        trigger={<Button type="button"><Plus aria-hidden="true" />Nuevo turno</Button>}
+        footer={(
+          <>
+            <Button type="button" variant="ghost" onClick={close} disabled={saving}>Cancelar</Button>
+            <Button type="submit" form={formId} disabled={saving}>{saving ? "Guardando…" : "Crear turno"}</Button>
+          </>
+        )}>
+        <form ref={form} id={formId} noValidate onSubmit={submit} onChange={() => setDirty(true)} className="space-y-5">
+          {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
+          <fieldset disabled={saving} className="space-y-5">
+            <section className="space-y-3 rounded-2xl border border-outline-variant bg-surface-container-lowest p-4">
+              <h2 className="font-semibold">Cliente</h2>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" aria-pressed={mode === "existing"} variant={mode === "existing" ? "subtle" : "outline"}
+                  onClick={() => { setMode("existing"); setErrors({}); }}>Cliente existente</Button>
+                <Button type="button" aria-pressed={mode === "quick"} variant={mode === "quick" ? "subtle" : "outline"}
+                  onClick={() => { setMode("quick"); setDirty(true); setErrors({}); }}>Cliente rápido</Button>
+              </div>
+              {mode === "existing" ? (
+                <>
+                  <label className="block space-y-1 text-sm font-medium">
+                    <span>Buscar cliente</span>
+                    <Input type="search" value={search} onChange={event => {
+                      setSearch(event.target.value); setPage(0); setCustomerId(0);
+                    }} />
+                  </label>
+                  {customers.isError ? <InlineAlert tone="error">No pudimos cargar los clientes.{" "}
+                    <Button type="button" variant="ghost" onClick={() => void customers.refetch()}>Reintentar clientes</Button>
+                  </InlineAlert> : null}
+                  <label className="block space-y-1 text-sm font-medium">
+                    <span>Elegí un cliente</span>
+                    <Select {...field("customer")} value={customerId} disabled={customers.isFetching || customers.isError}
+                      onChange={event => setCustomerId(Number(event.target.value))}>
+                      <option value={0}>{customers.isFetching ? "Cargando clientes…" : "Seleccioná un cliente"}</option>
+                      {customers.data?.data.map(customer => (
+                        <option key={customer.id} value={customer.id}>
+                          {customer.name}{customer.phoneNumber ? ` · ${customer.phoneNumber}` : ""}
+                        </option>
+                      ))}
+                    </Select>
+                    {message("customer")}
+                  </label>
+                  {customers.isSuccess && !customers.data.data.length ? <p className="text-sm">No encontramos clientes activos.</p> : null}
+                  {(customers.data?.page.totalPages ?? 0) > 1 ? (
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" variant="outline" disabled={page === 0}
+                        onClick={() => { setPage(page - 1); setCustomerId(0); }}>Clientes anteriores</Button>
+                      <Button type="button" variant="outline" disabled={page + 1 >= customers.data!.page.totalPages}
+                        onClick={() => { setPage(page + 1); setCustomerId(0); }}>Más clientes</Button>
+                    </div>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <label className="block space-y-1 text-sm font-medium">Nombre
+                    <Input {...field("name")} value={name} onChange={event => setName(event.target.value)} required />{message("name")}
+                  </label>
+                  <label className="block space-y-1 text-sm font-medium">Teléfono
+                    <Input {...field("phone")} type="tel" value={phone} onChange={event => setPhone(event.target.value)} required />{message("phone")}
+                  </label>
+                  <label className="block space-y-1 text-sm font-medium">Correo electrónico (opcional)
+                    <Input {...field("email")} type="email" value={email} onChange={event => setEmail(event.target.value)} />{message("email")}
+                  </label>
+                </>
+              )}
+            </section>
+
+            {open ? <AppointmentAvailability date={date} staffMemberId={staffMemberId} futureOnly
+              selectedStart={choice?.slot.startsAt ?? ""} invalidService={!!errors.service} slotErrorId={errors.slot ? `${formId}-slot` : undefined}
+              onSelectionChange={() => { setChoice(undefined); setError(""); setErrors({}); }}
+              onSelect={(selection, slot) => { setChoice({ selection, slot }); setDirty(true); setError(""); setErrors({}); }} /> : null}
+            {message("slot")}
+            <label className="block space-y-1 text-sm font-medium">Estado inicial
+              <Select value={status} onChange={event => setStatus(event.target.value === "CONFIRMED" ? "CONFIRMED" : "PENDING")}>
+                <option value="PENDING">Pendiente</option>
+                <option value="CONFIRMED">Confirmado</option>
+              </Select>
+            </label>
+            <label className="block space-y-1 text-sm font-medium">Notas del cliente
+              <Textarea value={customerNotes} onChange={event => setCustomerNotes(event.target.value)} />
+            </label>
+            <label className="block space-y-1 text-sm font-medium">Notas internas
+              <Textarea value={internalNotes} onChange={event => setInternalNotes(event.target.value)} />
+            </label>
+          </fieldset>
+        </form>
+      </ResponsiveDialog>
+      <ConfirmDiscardDialog open={discard} onOpenChange={setDiscard} onDiscard={resetAndClose} />
+    </>
+  );
+}
