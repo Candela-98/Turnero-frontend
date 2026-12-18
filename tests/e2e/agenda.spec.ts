@@ -762,7 +762,12 @@ test.describe("TURN-71 y TURN-72", () => {
         await dialog.getByRole("textbox", { name: "Teléfono", exact: true }).fill("1112345678");
         await dialog.getByRole("combobox", { name: "Estado inicial" }).selectOption("CONFIRMED");
       } else {
-        await dialog.getByRole("combobox", { name: "Elegí un cliente" }).selectOption("2");
+        await dialog.getByRole("searchbox", { name: "Buscar cliente" }).fill("Ana");
+        await dialog.getByRole("button", { name: "Ana Pérez", exact: true }).click();
+        await expect(dialog.getByRole("searchbox", { name: "Buscar cliente" })).toHaveCount(0);
+        await dialog.getByRole("button", { name: "Cambiar cliente" }).click();
+        await expect(dialog.getByRole("searchbox", { name: "Buscar cliente" })).toBeFocused();
+        await dialog.getByRole("button", { name: "Ana Pérez", exact: true }).click();
       }
       await dialog.getByRole("combobox", { name: "Servicio", exact: true }).selectOption("1");
       await dialog.getByText("14:00 – 14:30", { exact: true }).click();
@@ -811,7 +816,7 @@ test.describe("TURN-71 y TURN-72", () => {
     const trigger = page.getByRole("button", { name: "Nuevo turno", exact: true });
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "Nuevo turno" });
-    await dialog.getByRole("combobox", { name: "Elegí un cliente" }).selectOption("2");
+    await dialog.getByRole("button", { name: "Ana Pérez", exact: true }).click();
     await dialog.getByRole("combobox", { name: "Servicio", exact: true }).selectOption("1");
     const slot = dialog.getByText("14:00 – 14:30", { exact: true });
     const save = dialog.getByRole("button", { name: "Crear turno", exact: true });
@@ -823,7 +828,7 @@ test.describe("TURN-71 y TURN-72", () => {
     await slot.click();
     await save.click();
     await expect(dialog.getByText(/No pudimos confirmar el alta/)).toBeVisible();
-    await expect(dialog.getByRole("combobox", { name: "Elegí un cliente" })).toHaveValue("2");
+    await expect(dialog.getByText("Ana Pérez", { exact: true })).toBeVisible();
     try {
       await save.dblclick();
       await expect(dialog.getByRole("button", { name: "Guardando…" })).toBeDisabled();

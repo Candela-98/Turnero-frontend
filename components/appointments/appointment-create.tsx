@@ -9,7 +9,7 @@ import { Button, ConfirmDiscardDialog, InlineAlert, Input, ResponsiveDialog, Sel
 import { ApiError } from "@/lib/api/client";
 import type { AppointmentSlot, AvailabilitySelection } from "@/lib/appointments/availability";
 import { createAppointment, type CreatedAppointment, type InitialAppointmentStatus } from "@/lib/appointments/create";
-import { getCustomers } from "@/lib/customers/api";
+import { getCustomers, type CustomerSummary } from "@/lib/customers/api";
 import { customerKeys } from "@/lib/customers/queries";
 import { staffServiceKeys } from "@/lib/staff-members/service-queries";
 import { AppointmentAvailability } from "./appointment-availability";
@@ -38,7 +38,7 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
   const [discard, setDiscard] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [mode, setMode] = useState<"existing" | "quick">("existing");
-  const [customerId, setCustomerId] = useState(0);
+  const [customer, setCustomer] = useState<CustomerSummary>();
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [name, setName] = useState("");
@@ -50,11 +50,11 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
   const [choice, setChoice] = useState<{ selection: AvailabilitySelection; slot: AppointmentSlot }>();
   const [error, setError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const filters = { q: search, page, size: 20, status: "ACTIVE" as const };
+  const filters = { q: search, page, size: 5, status: "ACTIVE" as const };
   const customers = useQuery({
     queryKey: customerKeys.list(business?.id, filters),
     queryFn: ({ signal }) => getCustomers(filters, signal),
-    enabled: open && !!business && mode === "existing",
+    enabled: open && !!business && mode === "existing" && !customer,
     retry: false,
   });
   useEffect(() => {
@@ -72,7 +72,7 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
     setDiscard(false);
     setDirty(false);
     setMode("existing");
-    setCustomerId(0);
+    setCustomer(undefined);
     setSearch("");
     setPage(0);
     setName("");
@@ -97,7 +97,7 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
     if (submitting.current) return;
     setError("");
     const next: Record<string, string> = {};
-    if (mode === "existing" && (!customerId || (customers.isSuccess && !customers.data.data.some(customer => customer.id === customerId)))) next.customer = "Elegí un cliente.";
+    if (mode === "existing" && !customer) next.customer = "Elegí un cliente.";
     if (mode === "quick") {
       if (!name.trim() || name.trim().length > 100) next.name = "Ingresá un nombre de hasta 100 caracteres.";
       if (!phone.trim() || phone.trim().length > 30) next.phone = "Ingresá un teléfono de hasta 30 caracteres.";
@@ -113,7 +113,7 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
     setSaving(true);
     try {
       const saved = await createAppointment(choice.selection, choice.slot,
-        mode === "existing" ? { id: customerId } : { name, phone, email },
+        mode === "existing" && customer ? { id: customer.id } : { name, phone, email },
         status, customerNotes, internalNotes);
       onCreated(saved);
       resetAndClose();
@@ -182,39 +182,61 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
                   onClick={() => { setMode("quick"); setDirty(true); setErrors({}); }}>Cliente rápido</Button>
               </div>
               {mode === "existing" ? (
-                <>
-                  <label className="block space-y-1 text-sm font-medium">
-                    <span>Buscar cliente</span>
-                    <Input type="search" value={search} onChange={event => {
-                      setSearch(event.target.value); setPage(0); setCustomerId(0);
-                    }} />
-                  </label>
-                  {customers.isError ? <InlineAlert tone="error">No pudimos cargar los clientes.{" "}
-                    <Button type="button" variant="ghost" onClick={() => void customers.refetch()}>Reintentar clientes</Button>
-                  </InlineAlert> : null}
-                  <label className="block space-y-1 text-sm font-medium">
-                    <span>Elegí un cliente</span>
-                    <Select {...field("customer")} value={customerId} disabled={customers.isFetching || customers.isError}
-                      onChange={event => setCustomerId(Number(event.target.value))}>
-                      <option value={0}>{customers.isFetching ? "Cargando clientes…" : "Seleccioná un cliente"}</option>
-                      {customers.data?.data.map(customer => (
-                        <option key={customer.id} value={customer.id}>
-                          {customer.name}{customer.phoneNumber ? ` · ${customer.phoneNumber}` : ""}
-                        </option>
-                      ))}
-                    </Select>
-                    {message("customer")}
-                  </label>
-                  {customers.isSuccess && !customers.data.data.length ? <p className="text-sm">No encontramos clientes activos.</p> : null}
-                  {(customers.data?.page.totalPages ?? 0) > 1 ? (
-                    <div className="flex flex-wrap gap-2">
-                      <Button type="button" variant="outline" disabled={page === 0}
-                        onClick={() => { setPage(page - 1); setCustomerId(0); }}>Clientes anteriores</Button>
-                      <Button type="button" variant="outline" disabled={page + 1 >= customers.data!.page.totalPages}
-                        onClick={() => { setPage(page + 1); setCustomerId(0); }}>Más clientes</Button>
+                customer ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low p-3"
+                    data-appointment-field="customer" tabIndex={-1}>
+                    <div className="min-w-0 break-words">
+                      <p className="text-sm font-semibold">{customer.name}</p>
+                      {customer.phoneNumber ? <p className="text-sm text-on-surface-variant">{customer.phoneNumber}</p> : null}
+                      {message("customer")}
                     </div>
-                  ) : null}
-                </>
+                    <Button type="button" variant="ghost" onClick={() => {
+                      setCustomer(undefined);
+                      setErrors(previous => ({ ...previous, customer: "" }));
+                      requestAnimationFrame(() => form.current?.querySelector<HTMLInputElement>('input[data-appointment-field="customer"]')?.focus());
+                    }}>Cambiar cliente</Button>
+                  </div>
+                ) : (
+                  <>
+                    <label className="block space-y-1 text-sm font-medium">
+                      <span>Buscar cliente</span>
+                      <Input {...field("customer")} type="search" value={search} onChange={event => {
+                        setSearch(event.target.value);
+                        setPage(0);
+                      }} />
+                      {message("customer")}
+                    </label>
+                    {customers.isError ? <InlineAlert tone="error">No pudimos cargar los clientes.{" "}
+                      <Button type="button" variant="ghost" onClick={() => void customers.refetch()}>Reintentar clientes</Button>
+                    </InlineAlert> : customers.isFetching ? (
+                      <p role="status" className="text-sm text-on-surface-variant">Buscando clientes…</p>
+                    ) : customers.data?.data.length ? (
+                      <ul aria-label="Resultados de clientes" className="divide-y divide-outline-variant rounded-lg border border-outline-variant">
+                        {customers.data.data.map(result => (
+                          <li key={result.id}>
+                            <Button type="button" variant="ghost" className="h-auto w-full justify-start whitespace-normal break-words px-3 py-2 text-left"
+                              onClick={() => {
+                                setCustomer(result);
+                                setDirty(true);
+                                setErrors(previous => ({ ...previous, customer: "" }));
+                                requestAnimationFrame(() => form.current?.querySelector<HTMLElement>('[data-appointment-field="customer"]')?.focus());
+                              }}>
+                              <span>{result.name}{result.phoneNumber ? ` · ${result.phoneNumber}` : ""}</span>
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p role="status" className="text-sm text-on-surface-variant">No encontramos clientes activos.</p>}
+                    {!customers.isFetching && (customers.data?.page.totalPages ?? 0) > 1 ? (
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="button" variant="outline" disabled={page === 0}
+                          onClick={() => setPage(page - 1)}>Clientes anteriores</Button>
+                        <Button type="button" variant="outline" disabled={page + 1 >= customers.data!.page.totalPages}
+                          onClick={() => setPage(page + 1)}>Más clientes</Button>
+                      </div>
+                    ) : null}
+                  </>
+                )
               ) : (
                 <>
                   <label className="block space-y-1 text-sm font-medium">Nombre

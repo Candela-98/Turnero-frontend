@@ -626,6 +626,6 @@ La consulta diaria usa el BFF y el contrato de TURN-92. Conserva los offsets ori
 
 ### TURN-72 — Alta administrativa de turnos
 
-Nuevo turno abre un panel lateral en escritorio y ocupa la pantalla en móvil. El formulario combina el selector de TURN-71, búsqueda paginada de clientes activos, cliente rápido, estado inicial y notas. El POST usa TURN-105. Los conflictos revalidan disponibilidad o asignaciones y conservan los demás campos. Tras el alta, Agenda muestra la fecha guardada y actualiza las consultas afectadas.
+Nuevo turno abre un panel lateral en escritorio y ocupa la pantalla en móvil. El formulario combina el selector de TURN-71, búsqueda paginada de clientes activos con selección directa en los resultados, cliente rápido, estado inicial y notas. El POST usa TURN-105. Los conflictos revalidan disponibilidad o asignaciones y conservan los demás campos. Tras el alta, Agenda muestra la fecha guardada y actualiza las consultas afectadas.
 
 QA manual con Brave y PostgreSQL local. Se verificaron cliente existente pendiente, cliente rápido confirmado, servicios de 15 minutos y un conflicto real entre dos pestañas que conservó el formulario y retiró el slot ocupado.
