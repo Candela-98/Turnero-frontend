@@ -1,11 +1,11 @@
 "use client";
-import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarDays } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { AdminPageHeader, AdminPageSection } from "@/components/layouts";
-import { AppliedFilterChip, Button, EmptyState, InlineAlert, Skeleton } from "@/components/ui";
+import { AppliedFilterChip, Button, EmptyState, FloatingAlert, InlineAlert, Skeleton } from "@/components/ui";
 import { ApiError } from "@/lib/api/client";
 import { agendaDayHours, businessHoursKeys, getAgendaBusinessWeek } from "@/lib/business-hours/queries";
 import { bookingSettingsKeys, getAgendaInterval } from "@/lib/booking-settings/queries";
@@ -19,6 +19,9 @@ import { AgendaDateNav } from "./agenda-date-nav";
 import { AgendaFiltersDialog } from "./agenda-filters";
 import { professionalCondition } from "@/lib/appointments/timeline";
 import { AgendaProfessionals, type AgendaStaffChoice } from "./agenda-professionals";
+import { AppointmentCreate } from "@/components/appointments/appointment-create";
+import type { CreatedAppointment } from "@/lib/appointments/create";
+import { customerKeys } from "@/lib/customers/queries";
 import { AppointmentDetail } from "@/components/appointments/appointment-detail";
 import { AgendaResults } from "./agenda-results";
 
@@ -31,6 +34,7 @@ export function AgendaPage() {
   const sectionRef=useRef<HTMLElement>(null);
   const contextRef=useRef<HTMLDivElement>(null);
   const openedId=useRef<number|null>(null);
+  const [created, setCreated] = useState<number>();
   const nowRef=useRef<HTMLParagraphElement>(null);
   const { business, refreshUser } = useAuth();
   const params = useSearchParams(); const router = useRouter();
@@ -63,6 +67,15 @@ export function AgendaPage() {
     if (nextFilters.staff) next.set("staff", nextFilters.staff);
     if (nextFilters.status !== "ALL") next.set("status", nextFilters.status);
     router.replace(`/agenda?${next}`, { scroll: false });
+  }
+  function showCreatedAppointment(saved: CreatedAppointment) {
+    const staffFilter = filters.staff === String(saved.staffMemberId) ? filters.staff : "";
+    const statusFilter = filters.status === saved.status ? filters.status : "ALL";
+    navigate(saved.startsAt.slice(0, 10), { staff: staffFilter, status: statusFilter });
+    setCreated(saved.id);
+    void client.invalidateQueries({ queryKey: ["appointments", business?.id] });
+    void client.invalidateQueries({ queryKey: ["appointment-availability", business?.id] });
+    void client.invalidateQueries({ queryKey: customerKeys.all(business?.id) });
   }
   const error = config.error ?? interval.error ?? hours.error ?? day.error;
   const forbidden = error instanceof ApiError && error.status === 403;
@@ -100,12 +113,17 @@ export function AgendaPage() {
 
     </div> : null}
     <div className="min-w-0 space-y-4 px-5 md:space-y-5 md:px-0">
+      {date && business && !forbidden ? (
+        <AppointmentCreate date={date} staffMemberId={Number(filters.staff) || undefined} onCreated={showCreatedAppointment} />
+      ) : null}
       {mobile && selectedHours ? <p className="text-xs text-on-surface-variant md:mt-5 md:text-sm" data-testid="agenda-business-hours">{selectedHours.isClosed ? "Negocio cerrado en esta fecha" : `Horario del negocio: ${selectedHours.opensAt}–${selectedHours.closesAt}`}<span className="hidden md:inline"> · Gris: fuera del horario del negocio</span></p> : null}
       {catalog.isError ? <InlineAlert tone="error">No pudimos cargar el selector de profesionales. <Button variant="ghost" onClick={() => void catalog.refetch()}>Reintentar selector</Button></InlineAlert> : null}
       {error ? <InlineAlert tone="error">{forbidden ? "No tenés acceso a la agenda." : interval.isError && !config.isError ? "No pudimos cargar el intervalo de agenda." : hoursFailed ? "No pudimos cargar los horarios del negocio." : "No pudimos cargar la agenda completa."}{!forbidden ? <Button variant="ghost" onClick={() => void (config.isError ? config.refetch() : interval.isError ? interval.refetch() : hours.isError ? hours.refetch() : day.refetch())}>{interval.isError && !config.isError ? "Reintentar intervalo" : hoursFailed ? "Reintentar horarios" : "Reintentar agenda"}</Button> : null}</InlineAlert> : busy ?
         <div role="status" aria-label="Cargando agenda completa" className="space-y-4"><Skeleton className="h-32 w-full" /><Skeleton className="h-32 w-full" /></div> : day.data?.length ?
         <AgendaResults appointments={day.data} timezone={timezone!} date={date} now={now} slotIntervalMinutes={interval.data!} businessHours={selectedHours!} mobileNowRef={nowRef} onOpen={id=>{openedId.current=id;}} /> : <EmptyState icon={<CalendarDays />} title={hasFilters ? "No hay coincidencias" : "No hay turnos este día"} description={hasFilters ? "Probá cambiando o limpiando los filtros." : selectedHours?.isClosed ? "El negocio está cerrado en esta fecha." : "Elegí otra fecha para consultar los turnos."} />}
     </div>
+    {created ? <FloatingAlert key={created} tone="positive" title="Turno creado"
+      dismissLabel="Cerrar aviso" onDismiss={() => setCreated(undefined)}>Ya podés consultarlo en la agenda.</FloatingAlert> : null}
     <AppointmentDetail rawId={params.get("appointment")} timezone={timezone} onClose={()=>{
       if(openedId.current!==null) { router.back(); } else { const next=new URLSearchParams(params.toString());next.delete("appointment");router.replace(`/agenda${next.size?`?${next}`:""}`,{scroll:false}); }
     }} onRestoreFocus={()=>{ const element=openedId.current===null ? null : Array.from(document.querySelectorAll<HTMLElement>(`[data-appointment-link="${openedId.current}"]`)).find(candidate=>candidate.getClientRects().length>0);(element ?? contextRef.current ?? sectionRef.current)?.focus({preventScroll:true}); }} />
