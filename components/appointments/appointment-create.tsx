@@ -122,12 +122,12 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
       if (failure instanceof ApiError && ["SLOT_UNAVAILABLE", "STAFF_SERVICE_MISMATCH"].includes(failure.code ?? "")) {
         setChoice(undefined);
         const mismatch = failure.code === "STAFF_SERVICE_MISMATCH";
-        setError(mismatch ? "El profesional ya no ofrece ese servicio." : "Ese horario ya no está disponible. Elegí otro.");
         if (mismatch) {
+          setError("El profesional ya no ofrece ese servicio.");
           await client.invalidateQueries({ queryKey: staffServiceKeys.selection(business?.id, choice.selection.staffMemberId) });
         }
         await client.invalidateQueries({ queryKey: ["appointment-availability", business?.id] });
-        showErrors(mismatch ? { service: "Revisá el servicio." } : { slot: "Elegí otro horario." });
+        showErrors(mismatch ? { service: "Revisá el servicio." } : { slot: "Ese horario ya no está disponible. Elegí otro." });
       } else {
         const details = failure instanceof ApiError ? failure.details : null;
         const fieldNames: Record<string, string> = {
@@ -253,10 +253,9 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
             </section>
 
             {open ? <AppointmentAvailability date={date} staffMemberId={staffMemberId} futureOnly
-              selectedStart={choice?.slot.startsAt ?? ""} invalidService={!!errors.service} slotErrorId={errors.slot ? `${formId}-slot` : undefined}
+              selectedStart={choice?.slot.startsAt ?? ""} invalidService={!!errors.service} slotError={errors.slot}
               onSelectionChange={() => { setChoice(undefined); setError(""); setErrors({}); }}
               onSelect={(selection, slot) => { setChoice({ selection, slot }); setDirty(true); setError(""); setErrors({}); }} /> : null}
-            {message("slot")}
             <label className="block space-y-1 text-sm font-medium">Estado inicial
               <Select value={status} onChange={event => setStatus(event.target.value === "CONFIRMED" ? "CONFIRMED" : "PENDING")}>
                 <option value="PENDING">Pendiente</option>
