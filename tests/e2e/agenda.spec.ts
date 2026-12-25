@@ -567,7 +567,9 @@ test("mobile cards show professional then service in one wrapping row for all an
  await expectAdminViewport(page);
  await page.screenshot({path:info.outputPath("agenda-card-metadata-long.png"),fullPage:false});
  await strip.getByRole("radio",{name:"Profesional histórico · Eliminado",exact:true}).click();
+ await expect(page).toHaveURL(/staff=999/);
  await expect(list(page).getByTestId("agenda-appointment-details").getByText("Eliminado",{exact:true})).toBeVisible();
+ await expect(page).toHaveTitle(/Turnero/);
  const axe=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa"]).analyze();expect(axe.violations).toEqual([]);
 });
 
@@ -631,6 +633,8 @@ test("appointment detail opens from agenda, reloads and preserves context",async
  await dialog.getByRole("button",{name:"Cerrar detalle"}).click();await expect(dialog).toHaveCount(0);await expect(page).toHaveURL(/date=2026-10-20/);await expect(page).not.toHaveURL(/appointment=/);
  await page.goto("/agenda?date=2026-10-20&appointment=1");await expect(dialog.getByText("Cliente 1",{exact:true})).toBeVisible();await page.reload();await expect(dialog.getByText("Cliente 1",{exact:true})).toBeVisible();
  await dialog.getByRole("button",{name:"Cerrar detalle"}).click();await expect(page).not.toHaveURL(/appointment=/);
+ await expect(dialog).toHaveCount(0);
+ await expect(page).toHaveTitle(/Turnero/);
  const axe=await new AxeBuilder({page}).withTags(["wcag2a","wcag2aa"]).analyze();expect(axe.violations).toEqual([]);
 });
 
