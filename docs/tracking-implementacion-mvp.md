@@ -628,4 +628,6 @@ La consulta diaria usa el BFF y el contrato de TURN-92. Conserva los offsets ori
 
 Nuevo turno abre un panel lateral en escritorio y ocupa la pantalla en móvil. El formulario combina el selector de TURN-71, búsqueda paginada de clientes activos con selección directa en los resultados, cliente rápido, estado inicial y notas. El POST usa TURN-105. Los conflictos revalidan disponibilidad o asignaciones y conservan los demás campos. Tras el alta, Agenda muestra la fecha guardada y actualiza las consultas afectadas.
 
+En «Cliente existente», el buscador empieza vacío. Consulta por nombre, teléfono o email a partir de dos caracteres y tras 300 ms sin escribir. Al editar la búsqueda se ocultan los resultados anteriores y se vuelve a la primera página. «Cambiar cliente» conserva el texto y devuelve el foco al buscador.
+
 QA manual con Brave y PostgreSQL local. Se verificaron cliente existente pendiente, cliente rápido confirmado, servicios de 15 minutos y un conflicto real entre dos pestañas que conservó el formulario y retiró el slot ocupado.

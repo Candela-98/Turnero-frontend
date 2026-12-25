@@ -700,6 +700,83 @@ test.describe("TURN-71 y TURN-72", () => {
     ] }));
   });
 
+  test("busca clientes activos desde dos caracteres y solo tras 300 ms sin cambios", async ({ page }, info) => {
+    const queries: string[] = [];
+    await page.route("**/customers?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      queries.push(params.get("q") ?? "");
+      expect(params.get("status")).toBe("ACTIVE");
+      expect(params.get("size")).toBe("5");
+      return route.fallback();
+    });
+    await page.goto("/agenda?date=2026-10-21");
+    await page.getByRole("button", { name: "Nuevo turno", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Nuevo turno" });
+    const search = dialog.getByRole("searchbox", { name: "Buscar cliente" });
+    const results = dialog.getByRole("list", { name: "Resultados de clientes" });
+    await expect(search).toHaveAttribute("placeholder", "Nombre, teléfono o email");
+    await page.clock.pauseAt(new Date("2026-10-21T01:02:00Z"));
+    await page.clock.runFor(350);
+    await expect(results).toHaveCount(0);
+    await expect(dialog.getByText("No encontramos clientes activos.")).toHaveCount(0);
+    await expectAdminViewport(page);
+    await page.screenshot({ path: info.outputPath("nuevo-turno-buscador.png") });
+
+    await search.fill("  A ");
+    await page.clock.runFor(350);
+    await search.fill("Ana");
+    await page.clock.runFor(200);
+    await search.fill(" An ");
+    await page.clock.runFor(299);
+    expect(queries).toEqual([]);
+    await page.clock.runFor(1);
+    await expect.poll(() => queries).toEqual(["An"]);
+    await page.clock.resume();
+    await expect(results.getByText("Ana Pérez")).toBeVisible();
+    await search.clear();
+    await expect(results).toHaveCount(0);
+    await page.clock.runFor(350);
+    await expect(dialog.getByText("No encontramos clientes activos.")).toHaveCount(0);
+    expect(queries).toEqual(["An"]);
+  });
+
+  test("oculta páginas anteriores al buscar y permite reintentar sin perder el texto", async ({ page }) => {
+    let fail = true;
+    await page.route("**/customers?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      const number = Number(params.get("page"));
+      if (params.get("q") === "zz") {
+        expect(number).toBe(0);
+        if (fail) {
+          fail = false;
+          return route.fulfill({ status: 503, json: {} });
+        }
+        return route.fulfill({ json: { data: [], page: { number, size: 5, total_elements: 0, total_pages: 0 } } });
+      }
+      return route.fulfill({ json: {
+        data: [{ id: number + 1, name: number ? "Ana Ruiz" : "Ana Pérez", status: "ACTIVE" }],
+        page: { number, size: 5, total_elements: 6, total_pages: 2 },
+      } });
+    });
+    await page.goto("/agenda?date=2026-10-21");
+    await page.getByRole("button", { name: "Nuevo turno", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Nuevo turno" });
+    const search = dialog.getByRole("searchbox", { name: "Buscar cliente" });
+    const more = dialog.getByRole("button", { name: "Más clientes" });
+    await search.fill("Ana");
+    await more.click();
+    await expect(dialog.getByText("Ana Ruiz")).toBeVisible();
+    await search.fill("z");
+    await expect(more).toHaveCount(0);
+    await expect(dialog.getByText("Ana Ruiz")).toHaveCount(0);
+    await search.fill("zz");
+    await dialog.getByRole("button", { name: "Reintentar clientes" }).click();
+    await expect(search).toHaveValue("zz");
+    await expect(dialog.getByText("No encontramos clientes activos.")).toBeVisible();
+    await search.clear();
+    await expect(dialog.getByText("No encontramos clientes activos.")).toHaveCount(0);
+  });
+
   for (const mode of ["existing", "quick"] as const) {
     test(`crea un turno con cliente ${mode} y conserva el formulario ante conflicto`, async ({ page }) => {
       const date = "2026-10-21";
@@ -767,6 +844,7 @@ test.describe("TURN-71 y TURN-72", () => {
         await expect(dialog.getByRole("searchbox", { name: "Buscar cliente" })).toHaveCount(0);
         await dialog.getByRole("button", { name: "Cambiar cliente" }).click();
         await expect(dialog.getByRole("searchbox", { name: "Buscar cliente" })).toBeFocused();
+        await expect(dialog.getByRole("searchbox", { name: "Buscar cliente" })).toHaveValue("Ana");
         await dialog.getByRole("button", { name: "Ana Pérez", exact: true }).click();
       }
       await dialog.getByRole("combobox", { name: "Servicio", exact: true }).selectOption("1");
@@ -819,6 +897,7 @@ test.describe("TURN-71 y TURN-72", () => {
     const trigger = page.getByRole("button", { name: "Nuevo turno", exact: true });
     await trigger.click();
     const dialog = page.getByRole("dialog", { name: "Nuevo turno" });
+    await dialog.getByRole("searchbox", { name: "Buscar cliente" }).fill("Ana");
     await dialog.getByRole("button", { name: "Ana Pérez", exact: true }).click();
     await dialog.getByRole("combobox", { name: "Servicio", exact: true }).selectOption("1");
     const slot = dialog.getByText("14:00 – 14:30", { exact: true });
