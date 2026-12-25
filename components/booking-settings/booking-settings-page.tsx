@@ -375,7 +375,9 @@ export function BookingSettingsPage() {
           />
           <Field error={fieldErrors.slotIntervalMinutes} htmlFor={`${formId}-slot-interval-minutes`} label="Intervalo de agenda">
             <Select
-              aria-describedby={fieldErrors.slotIntervalMinutes ? `${formId}-slot-interval-minutes-error` : undefined}
+              aria-describedby={fieldErrors.slotIntervalMinutes
+                ? `${formId}-slot-interval-minutes-error ${formId}-interval-help`
+                : `${formId}-interval-help`}
               aria-invalid={Boolean(fieldErrors.slotIntervalMinutes)}
               id={`${formId}-slot-interval-minutes`}
               onChange={(event) => updateValue("slotIntervalMinutes", event.target.value)}
@@ -383,6 +385,10 @@ export function BookingSettingsPage() {
             >
               {slotIntervalOptions.map((option) => <option key={option} value={option}>{option} minutos</option>)}
             </Select>
+            <p id={`${formId}-interval-help`} className="mt-2 text-sm text-on-surface-variant">
+              Define los horarios de inicio de las reservas online y las divisiones de la agenda.
+              Desde la agenda podés crear turnos cada 15 minutos si el servicio entra en el tiempo libre.
+            </p>
           </Field>
         </div>
 

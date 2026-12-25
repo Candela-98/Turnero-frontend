@@ -22,16 +22,17 @@ type Props = {
   onSelectionChange: () => void;
   onSelect: (selection: AvailabilitySelection, slot: AppointmentSlot) => void;
   invalidService?: boolean;
-  slotErrorId?: string;
+  slotError?: string;
   futureOnly?: boolean;
 };
 
-export function AppointmentAvailability({ date: initialDate, staffMemberId, serviceOfferingId, excludeAppointmentId, selectedStart, onSelectionChange, onSelect, invalidService, slotErrorId, futureOnly = false }: Props) {
+export function AppointmentAvailability({ date: initialDate, staffMemberId, serviceOfferingId, excludeAppointmentId, selectedStart, onSelectionChange, onSelect, invalidService, slotError, futureOnly = false }: Props) {
   const { business, refreshUser } = useAuth();
   const [date, setDate] = useState(initialDate);
   const [staffId, setStaffId] = useState(staffMemberId ?? 0);
   const [serviceId, setServiceId] = useState(serviceOfferingId ?? 0);
   const slotGroupName = useId();
+  const slotErrorId = slotError ? `${slotGroupName}-error` : undefined;
   const now = useAgendaClock();
 
   const staffQuery = useQuery({
@@ -70,8 +71,8 @@ export function AppointmentAvailability({ date: initialDate, staffMemberId, serv
   const loading = !business || staffQuery.isFetching || (!!activeStaffId && servicesQuery.isFetching) || (ready && slotsQuery.isFetching);
 
   return (
-    <div className="space-y-5" data-appointment-field="slot" tabIndex={-1} aria-describedby={slotErrorId}>
-      <div className="grid gap-4 rounded-2xl border border-outline-variant bg-surface-container-lowest p-4">
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 gap-4 rounded-2xl border border-outline-variant bg-surface-container-lowest p-4">
         <label className="space-y-1 text-sm font-medium">
           <span>Fecha del turno</span>
           <Input type="date" value={date} onChange={event => { setDate(event.target.value); onSelectionChange(); }} />
@@ -87,19 +88,29 @@ export function AppointmentAvailability({ date: initialDate, staffMemberId, serv
             {staff.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
           </Select>
         </label>
-        <label className="space-y-1 text-sm font-medium">
+        <label className="min-w-0 space-y-1 text-sm font-medium">
           <span>Servicio</span>
-          <Select data-appointment-field="service" aria-invalid={invalidService || undefined} aria-describedby={invalidService ? "appointment-service-error" : undefined} value={activeServiceId} disabled={!activeStaffId || servicesQuery.isFetching} onChange={event => {
+          <Select className="truncate" data-appointment-field="service" aria-invalid={invalidService || undefined} aria-describedby={invalidService ? "appointment-service-error" : undefined} value={activeServiceId} disabled={!activeStaffId || servicesQuery.isFetching} onChange={event => {
             setServiceId(Number(event.target.value));
             onSelectionChange();
           }}>
             <option value={0}>Elegí un servicio</option>
-            {services.map(service => <option key={service.id} value={service.id}>{service.name}</option>)}
+            {services.map(service => (
+              <option key={service.id} value={service.id}>
+                {service.name} · {service.durationMinutes} min
+              </option>
+            ))}
           </Select>
           {invalidService ? <span id="appointment-service-error" className="block text-error">Revisá el servicio asignado al profesional.</span> : null}
         </label>
       </div>
 
+      {slotError ? (
+        <p id={slotErrorId} data-appointment-field="slot" tabIndex={-1} role="alert"
+          className="scroll-mt-4 text-sm font-medium text-error">
+          {slotError}
+        </p>
+      ) : null}
       {failedQuery ? (
         <InlineAlert tone="error">
           {failedQuery === slotsQuery ? "No pudimos cargar la disponibilidad." : "No pudimos cargar las opciones."}

@@ -78,6 +78,7 @@ La librería concreta puede incorporarse cuando empiece la primera integración 
 ## Fechas, horarios y dinero
 
 - La zona horaria del negocio es la fuente para agenda y fechas operativas; no asumir la zona del navegador.
+- TURN-133 usa la disponibilidad administrativa de TURN-132. El selector muestra la duración del servicio y los horarios que ofrece la API. Conserva el inicio con offset al crear el turno y vuelve a consultar la disponibilidad si el horario se ocupa. La grilla y las reservas online mantienen el intervalo de Configuración.
 - Mantener instantes ISO-8601 con offset en la frontera API.
 - Mantener horas semanales como `HH:mm` y fechas de agenda como `YYYY-MM-DD`.
 - Mantener precios como enteros en centavos; formatear moneda sólo para presentación.

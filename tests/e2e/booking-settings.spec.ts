@@ -120,6 +120,7 @@ test.describe("booking settings", () => {
     await page.goto("/configuracion/reservas");
 
     const interval = page.getByLabel("Intervalo de agenda");
+    await expect(interval).toHaveAccessibleDescription(/reservas online.*divisiones de la agenda.*cada 15 minutos/);
     for (const value of ["15", "30", "45", "60"]) {
       await interval.selectOption(value);
       await expect(interval).toHaveValue(value);

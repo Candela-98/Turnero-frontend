@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { expectAdminViewport } from "./helpers/admin-patterns";
+import { expectAdminNotice, expectAdminViewport } from "./helpers/admin-patterns";
 
 const statuses = ["PENDING", "CONFIRMED", "CANCELLED", "COMPLETED", "NO_SHOW"] as const;
 const appointments = Array.from({ length: 106 }, (_, index) => ({
@@ -773,7 +773,10 @@ test.describe("TURN-71 y TURN-72", () => {
       await dialog.getByText("14:00 – 14:30", { exact: true }).click();
       await save.click();
       if (mode === "quick") {
-        await expect(dialog.getByText("Ese horario ya no está disponible. Elegí otro.")).toBeVisible();
+        const conflictMessage = dialog.getByText("Ese horario ya no está disponible. Elegí otro.");
+        await expect(conflictMessage).toBeFocused();
+        await expect(conflictMessage).toBeInViewport();
+        await expect(dialog.getByRole("combobox", { name: "Servicio", exact: true })).toHaveValue("1");
         await expect(dialog.getByRole("textbox", { name: "Nombre", exact: true })).toHaveValue("Cliente rápido");
         await expect(dialog.getByRole("radio", { name: "14:00 – 14:30" })).toHaveCount(0);
         await dialog.getByText("15:00 – 15:30", { exact: true }).click();
@@ -799,7 +802,7 @@ test.describe("TURN-71 y TURN-72", () => {
     let servicesReads = 0;
     await page.route("**/staff-members/*/service-offerings", route => {
       servicesReads++;
-      return route.fulfill({ json: [{ id: 1, name: "Corte", status: "ACTIVE" }] });
+      return route.fulfill({ json: [{ id: 1, name: "Corte", status: "ACTIVE", duration_minutes: 30, price_cents: 5000 }] });
     });
     await page.route("**/appointments", async route => {
       posts++;
@@ -838,6 +841,80 @@ test.describe("TURN-71 y TURN-72", () => {
     }
     await expect(dialog).toHaveCount(0);
     await expect(trigger).toBeFocused();
+  });
+
+  test("TURN-133 permite llenar el hueco de las 09:15 según el servicio y mantiene la grilla de 30 min", async ({ page }, info) => {
+    const date = "2026-10-21";
+    const at = (time: string) => `${date}T${time}:00-03:00`;
+    const short = { id: 2, name: "Barba premium", duration_minutes: 15, price_cents: 3000, status: "ACTIVE" };
+    const rows = ["09:00", "09:30"].map((time, i) => ({
+      ...appointments[0], id: i + 1, service_offering_id: short.id,
+      starts_at: at(time), ends_at: at(i ? "09:45" : "09:15"), duration_minutes: 15,
+      service_offering: { id: short.id, name: short.name, available: true, status: short.status },
+    }));
+    await page.route("**/appointments?*", route => route.fulfill({ json: {
+      data: rows, page: { number: 0, size: 100, total_elements: rows.length, total_pages: 1 },
+    } }));
+    await page.route("**/staff-members/*/service-offerings", route => route.fulfill({ json: [
+      { id: 1, name: "Corte clásico", duration_minutes: 30, price_cents: 5000, status: "ACTIVE" }, short,
+    ] }));
+    await page.route("**/availability/slots?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      const id = Number(params.get("service_offering_id"));
+      const slots = id === short.id ? [["09:15", "09:30"], ["09:45", "10:00"]] : [["09:45", "10:15"]];
+      return route.fulfill({ json: {
+        date, timezone: "America/Argentina/Buenos_Aires", staff_member_id: 1, service_offering_id: id,
+        slots: slots.map(([start, end]) => ({ starts_at: at(start), ends_at: at(end), available: true })),
+      } });
+    });
+    await page.route("**/appointments", route => {
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({ staff_member_id: 1, service_offering_id: short.id,
+        customer_id: 2, starts_at: at("09:15"), internal_notes: "Prueba de hueco" });
+      expect(body).not.toHaveProperty("ends_at");
+      rows.splice(1, 0, { ...rows[0], id: 3, customer_id: 2, customer: { ...rows[0].customer, id: 2, name: "Ana Pérez" },
+        starts_at: body.starts_at, ends_at: at("09:30") });
+      return route.fulfill({ status: 201, json: {
+        id: 3, staffMemberId: 1, status: "PENDING", startsAt: body.starts_at.slice(0, 19),
+        endsAt: at("09:30").slice(0, 19), durationMinutes: 15, priceCents: 3000,
+      } });
+    });
+
+    await page.goto(`/agenda?date=${date}&staff=1`);
+    await expect(list(page).getByTestId("agenda-appointment")).toHaveCount(2);
+    await page.getByRole("button", { name: "Nuevo turno", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Nuevo turno" });
+    await dialog.getByRole("searchbox", { name: "Buscar cliente" }).fill("Ana");
+    await dialog.getByRole("button", { name: "Ana Pérez", exact: true }).click();
+    const service = dialog.getByRole("combobox", { name: "Servicio", exact: true });
+    await service.selectOption({ label: "Corte clásico · 30 min" });
+    await expect(dialog.getByRole("radio", { name: "09:45 – 10:15" })).toHaveCount(1);
+    await expect(dialog.getByRole("radio", { name: /^09:15/ })).toHaveCount(0);
+    await service.selectOption({ label: "Barba premium · 15 min" });
+    await expect(dialog.getByRole("radio")).toHaveCount(2);
+    await dialog.getByText("09:15 – 09:30", { exact: true }).click();
+    await expect(dialog.getByRole("radio", { name: "09:15 – 09:30" })).toBeChecked();
+    await expectAdminViewport(page);
+    await page.screenshot({ path: info.outputPath("turn-133-disponibilidad.png") });
+    await dialog.getByRole("textbox", { name: "Notas internas" }).fill("Prueba de hueco");
+    await dialog.getByRole("button", { name: "Crear turno", exact: true }).click();
+    await expect(page.getByText("Turno creado", { exact: true })).toBeVisible();
+    await expectAdminNotice(page);
+    await expect(list(page).getByRole("link", { name: /09:15 – 09:30 · Ana Pérez · Barba premium/ })).toBeVisible();
+    if (info.project.name === "desktop") {
+      await expect(list(page).getByTestId("agenda-time-axis")).toHaveAttribute("data-slot-interval", "30");
+      const ticks = list(page).getByTestId("agenda-time-tick");
+      const start = ticks.filter({ hasText: "09:00" });
+      const y = (await start.boundingBox())!.y;
+      const half = ((await ticks.filter({ hasText: "09:30" }).boundingBox())!.y - y) / 2;
+      const slot = list(page).getByTestId("agenda-positioned-appointment").filter({ hasText: "Ana Pérez" });
+      const box = (await slot.boundingBox())!;
+      expect(box.y).toBeCloseTo(y + half, 0);
+      expect(box.height).toBeCloseTo(half, 0);
+    } else {
+      await expect(list(page).getByRole("heading", { name: "09:15" })).toBeVisible();
+    }
+    await page.screenshot({ path: info.outputPath("turn-133-agenda.png") });
   });
 
 });
