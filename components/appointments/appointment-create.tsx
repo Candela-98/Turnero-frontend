@@ -40,6 +40,7 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
   const [mode, setMode] = useState<"existing" | "quick">("existing");
   const [customer, setCustomer] = useState<CustomerSummary>();
   const [search, setSearch] = useState("");
+  const [customerQuery, setCustomerQuery] = useState("");
   const [page, setPage] = useState(0);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -50,11 +51,19 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
   const [choice, setChoice] = useState<{ selection: AvailabilitySelection; slot: AppointmentSlot }>();
   const [error, setError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const filters = { q: search, page, size: 5, status: "ACTIVE" as const };
+  const searchingCustomers = open && !!business && mode === "existing" && !customer;
+  useEffect(() => {
+    const term = search.trim();
+    if (!searchingCustomers || term.length < 2 || term === customerQuery) return;
+    const timer = window.setTimeout(() => setCustomerQuery(term), 300);
+    return () => window.clearTimeout(timer);
+  }, [search, customerQuery, searchingCustomers]);
+
+  const filters = { q: customerQuery, page, size: 5, status: "ACTIVE" as const };
   const customers = useQuery({
     queryKey: customerKeys.list(business?.id, filters),
     queryFn: ({ signal }) => getCustomers(filters, signal),
-    enabled: open && !!business && mode === "existing" && !customer,
+    enabled: searchingCustomers && !!customerQuery,
     retry: false,
   });
   useEffect(() => {
@@ -74,6 +83,7 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
     setMode("existing");
     setCustomer(undefined);
     setSearch("");
+    setCustomerQuery("");
     setPage(0);
     setName("");
     setPhone("");
@@ -200,13 +210,15 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
                   <>
                     <label className="block space-y-1 text-sm font-medium">
                       <span>Buscar cliente</span>
-                      <Input {...field("customer")} type="search" value={search} onChange={event => {
-                        setSearch(event.target.value);
-                        setPage(0);
-                      }} />
+                      <Input {...field("customer")} type="search" placeholder="Nombre, teléfono o email"
+                        value={search} onChange={event => {
+                          setSearch(event.target.value);
+                          setCustomerQuery("");
+                          setPage(0);
+                        }} />
                       {message("customer")}
                     </label>
-                    {customers.isError ? <InlineAlert tone="error">No pudimos cargar los clientes.{" "}
+                    {!customerQuery ? null : customers.isError ? <InlineAlert tone="error">No pudimos cargar los clientes.{" "}
                       <Button type="button" variant="ghost" onClick={() => void customers.refetch()}>Reintentar clientes</Button>
                     </InlineAlert> : customers.isFetching ? (
                       <p role="status" className="text-sm text-on-surface-variant">Buscando clientes…</p>
@@ -227,11 +239,11 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
                         ))}
                       </ul>
                     ) : <p role="status" className="text-sm text-on-surface-variant">No encontramos clientes activos.</p>}
-                    {!customers.isFetching && (customers.data?.page.totalPages ?? 0) > 1 ? (
+                    {customerQuery && customers.isSuccess && !customers.isFetching && customers.data.page.totalPages > 1 ? (
                       <div className="flex flex-wrap gap-2">
                         <Button type="button" variant="outline" disabled={page === 0}
                           onClick={() => setPage(page - 1)}>Clientes anteriores</Button>
-                        <Button type="button" variant="outline" disabled={page + 1 >= customers.data!.page.totalPages}
+                        <Button type="button" variant="outline" disabled={page + 1 >= customers.data.page.totalPages}
                           onClick={() => setPage(page + 1)}>Más clientes</Button>
                       </div>
                     ) : null}

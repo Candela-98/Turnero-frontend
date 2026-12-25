@@ -114,6 +114,8 @@ test.describe("staff form", () => {
     await page.getByRole("button", { name: /^Filtros/ }).click();
     await page.getByRole("radio", { name: "Activos", exact: true }).check();
     await page.getByRole("button", { name: "Aplicar filtros" }).click();
+    await expect(page).toHaveURL(/status=ACTIVE/);
+    await expect(page.getByText("21 profesionales", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Nuevo profesional", exact: true }).click();
     const link = page.getByRole("switch", { name: "Este profesional soy yo" });
     await expect(page.getByText(/Ya estás vinculado a Mi perfil existente/)).toBeVisible();
