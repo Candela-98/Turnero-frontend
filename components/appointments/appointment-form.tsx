@@ -5,10 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 
 import { useAuth } from "@/components/auth/auth-provider";
-import { Button, ConfirmDiscardDialog, InlineAlert, Input, ResponsiveDialog, Select, Textarea } from "@/components/ui";
+import { Button, ConfirmDiscardDialog, InlineAlert, Input, ResponsiveDialog, SaveChangesButton, Select, Textarea } from "@/components/ui";
 import { ApiError } from "@/lib/api/client";
-import type { AppointmentSlot, AvailabilitySelection } from "@/lib/appointments/availability";
-import { createAppointment, type CreatedAppointment, type InitialAppointmentStatus } from "@/lib/appointments/create";
+import type { Appointment } from "@/lib/appointments/api";
+import { clockTime, readableDate } from "@/lib/appointments/dates";
+import { appointmentChanges, updateAppointment, type SavedAppointment, type ScheduleChoice } from "@/lib/appointments/update";
+import { createAppointment, type InitialAppointmentStatus } from "@/lib/appointments/create";
 import { getCustomers, type CustomerSummary } from "@/lib/customers/api";
 import { customerKeys } from "@/lib/customers/queries";
 import { staffServiceKeys } from "@/lib/staff-members/service-queries";
@@ -17,18 +19,27 @@ import { AppointmentAvailability } from "./appointment-availability";
 type Props = {
   date: string;
   staffMemberId?: number;
-  onCreated: (appointment: CreatedAppointment) => void;
+  onSaved: (appointment: SavedAppointment) => void;
 };
 
 export function AppointmentCreate(props: Props) {
   const [open, setOpen] = useState(false);
-  return <AppointmentCreateDialog {...props} open={open} setOpen={setOpen} />;
+  return <AppointmentForm {...props} open={open} setOpen={setOpen} />;
 }
 
-function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen }: Props & {
+type Edit = {
+  original: Appointment;
+  timezone: string;
+  onMissing: () => void;
+};
+
+export function AppointmentForm({ date, staffMemberId, onSaved, open, setOpen, edit }: Props & {
   open: boolean;
   setOpen: (open: boolean) => void;
+  edit?: Edit;
 }) {
+  const original = edit?.original;
+  const notesOnly = original && original.status !== "PENDING" && original.status !== "CONFIRMED";
   const { business, refreshUser } = useAuth();
   const client = useQueryClient();
   const formId = useId();
@@ -36,9 +47,11 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
   const submitting = useRef(false);
   const [saving, setSaving] = useState(false);
   const [discard, setDiscard] = useState(false);
-  const [dirty, setDirty] = useState(false);
+  const [createDirty, setDirty] = useState(false);
   const [mode, setMode] = useState<"existing" | "quick">("existing");
-  const [customer, setCustomer] = useState<CustomerSummary>();
+  const [customer, setCustomer] = useState<Pick<CustomerSummary, "id" | "name" | "phoneNumber"> | undefined>(
+    original && { id: original.customerId, name: original.customerName, phoneNumber: null },
+  );
   const [search, setSearch] = useState("");
   const [customerQuery, setCustomerQuery] = useState("");
   const [page, setPage] = useState(0);
@@ -46,9 +59,19 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<InitialAppointmentStatus>("PENDING");
-  const [customerNotes, setCustomerNotes] = useState("");
-  const [internalNotes, setInternalNotes] = useState("");
-  const [choice, setChoice] = useState<{ selection: AvailabilitySelection; slot: AppointmentSlot }>();
+  const [customerNotes, setCustomerNotes] = useState(original?.customerNotes ?? "");
+  const [internalNotes, setInternalNotes] = useState(original?.internalNotes ?? "");
+  const [choice, setChoice] = useState<ScheduleChoice | undefined>(() => original && ({
+    selection: { date, staffMemberId: original.staffMemberId, serviceOfferingId: original.serviceOfferingId },
+    slot: { startsAt: original.startsAt, endsAt: original.endsAt },
+  }));
+  const changes = original && customer && choice ? appointmentChanges(original, {
+    customerId: customer.id, staffMemberId: choice.selection.staffMemberId,
+    serviceOfferingId: choice.selection.serviceOfferingId, startsAt: choice.slot.startsAt,
+    customerNotes, internalNotes,
+  }) : undefined;
+  const hasChanges = !!changes && Object.keys(changes).length > 0;
+  const dirty = original ? !customer || !choice || hasChanges : createDirty;
   const [error, setError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const searchingCustomers = open && !!business && mode === "existing" && !customer;
@@ -78,6 +101,7 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
 
   function resetAndClose() {
     setOpen(false);
+    if (edit) return;
     setDiscard(false);
     setDirty(false);
     setMode("existing");
@@ -115,20 +139,30 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
         next.email = "Ingresá un correo válido.";
       }
     }
-    if (!choice || Date.parse(choice.slot.startsAt) <= Date.now()) next.slot = "Elegí un horario disponible.";
+    const requiresSlot = !original || changes?.starts_at || changes?.staff_member_id || changes?.service_offering_id;
+    if (!choice || (requiresSlot && Date.parse(choice.slot.startsAt) <= Date.now())) next.slot = "Elegí un horario disponible.";
     showErrors(next);
-    if (!choice || Object.keys(next).length) return;
+    if (!choice || Object.keys(next).length || (original && !hasChanges)) return;
 
     submitting.current = true;
     setSaving(true);
     try {
-      const saved = await createAppointment(choice.selection, choice.slot,
-        mode === "existing" && customer ? { id: customer.id } : { name, phone, email },
-        status, customerNotes, internalNotes);
-      onCreated(saved);
-      resetAndClose();
+      if (original) {
+        if (!changes) return;
+        onSaved(await updateAppointment(original.id, changes));
+      } else {
+        const saved = await createAppointment(choice.selection, choice.slot,
+          mode === "existing" && customer ? { id: customer.id } : { name, phone, email },
+          status, customerNotes, internalNotes);
+        onSaved(saved);
+        resetAndClose();
+      }
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) void refreshUser();
+      if (edit && failure instanceof ApiError && failure.status === 404) {
+        edit.onMissing();
+        return;
+      }
       if (failure instanceof ApiError && ["SLOT_UNAVAILABLE", "STAFF_SERVICE_MISMATCH"].includes(failure.code ?? "")) {
         setChoice(undefined);
         const mismatch = failure.code === "STAFF_SERVICE_MISMATCH";
@@ -150,8 +184,12 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
         }
         showErrors(fieldErrors);
         if (!Object.keys(fieldErrors).length) {
-          setError(failure instanceof ApiError && failure.status < 500
-            ? "Revisá los datos del turno y volvé a intentar."
+          if (failure instanceof ApiError && failure.status === 403) setError("No tenés permiso para guardar este turno.");
+          else if (failure instanceof ApiError && failure.status === 409) {
+            setError("No se pudo guardar el turno. Revisá el cliente, el profesional y el estado actual.");
+            await client.invalidateQueries({ queryKey: ["appointment-availability", business?.id] });
+          } else if (failure instanceof ApiError && failure.status < 500) setError("Revisá los datos del turno y volvé a intentar.");
+          else setError(edit ? "No pudimos confirmar los cambios. Revisá la agenda antes de volver a guardar."
             : "No pudimos confirmar el alta. Revisá la agenda antes de volver a guardar.");
         }
       }
@@ -160,6 +198,10 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
       setSaving(false);
     }
   }
+
+  useEffect(() => {
+    if (error) form.current?.querySelector<HTMLElement>('[data-appointment-field="error"]')?.focus();
+  }, [error]);
 
   function field(name: string) {
     return { "data-appointment-field": name, "aria-invalid": !!errors[name],
@@ -172,25 +214,36 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
   return (
     <>
       <ResponsiveDialog open={open} onOpenChange={next => { if (next) setOpen(true); else close(); }}
-        title="Nuevo turno" variant="drawer" closeLabel="Cerrar nuevo turno" closeDisabled={saving}
-        trigger={<Button type="button"><Plus aria-hidden="true" />Nuevo turno</Button>}
+        title={edit ? "Editar turno" : "Nuevo turno"} variant="drawer" closeLabel={edit ? "Cerrar edición" : "Cerrar nuevo turno"} closeDisabled={saving}
+        trigger={edit ? undefined : <Button type="button"><Plus aria-hidden="true" />Nuevo turno</Button>}
         footer={(
           <>
             <Button type="button" variant="ghost" onClick={close} disabled={saving}>Cancelar</Button>
-            <Button type="submit" form={formId} disabled={saving}>{saving ? "Guardando…" : "Crear turno"}</Button>
+            {edit ? <SaveChangesButton form={formId} hasChanges={hasChanges} isSaving={saving} />
+              : <Button type="submit" form={formId} disabled={saving}>{saving ? "Guardando…" : "Crear turno"}</Button>}
           </>
         )}>
         <form ref={form} id={formId} noValidate onSubmit={submit} onChange={() => setDirty(true)} className="space-y-5">
-          {error ? <InlineAlert tone="error">{error}</InlineAlert> : null}
+          {error && <InlineAlert tone="error" tabIndex={-1} data-appointment-field="error">{error}</InlineAlert>}
           <fieldset disabled={saving} className="space-y-5">
-            <section className="space-y-3 rounded-2xl border border-outline-variant bg-surface-container-lowest p-4">
+            {edit && (
+              <div className="rounded-2xl bg-surface-container-low p-4 [overflow-wrap:anywhere]">
+                <p className="text-sm font-medium text-on-surface-variant">Turno actual · {readableDate(date)}</p>
+                <p className="mt-1 font-semibold tabular-nums">
+                  {clockTime(edit.original.startsAt, edit.timezone)} – {clockTime(edit.original.endsAt, edit.timezone)}
+                </p>
+                <p className="mt-1 text-sm">{edit.original.staffMemberName} · {edit.original.serviceOfferingName}</p>
+                {notesOnly && <p className="mt-2 text-sm">{edit.original.customerName} · Solo podés editar las notas de este turno.</p>}
+              </div>
+            )}
+            {!notesOnly && <section className="space-y-3 rounded-2xl border border-outline-variant bg-surface-container-lowest p-4">
               <h2 className="font-semibold">Cliente</h2>
-              <div className="flex flex-wrap gap-2">
+              {!edit && <div className="flex flex-wrap gap-2">
                 <Button type="button" aria-pressed={mode === "existing"} variant={mode === "existing" ? "subtle" : "outline"}
                   onClick={() => { setMode("existing"); setErrors({}); }}>Cliente existente</Button>
                 <Button type="button" aria-pressed={mode === "quick"} variant={mode === "quick" ? "subtle" : "outline"}
                   onClick={() => { setMode("quick"); setDirty(true); setErrors({}); }}>Cliente rápido</Button>
-              </div>
+              </div>}
               {mode === "existing" ? (
                 customer ? (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-container-low p-3"
@@ -262,18 +315,19 @@ function AppointmentCreateDialog({ date, staffMemberId, onCreated, open, setOpen
                   </label>
                 </>
               )}
-            </section>
+            </section>}
 
-            {open ? <AppointmentAvailability date={date} staffMemberId={staffMemberId} futureOnly
+            {open && !notesOnly ? <AppointmentAvailability date={date} staffMemberId={staffMemberId} futureOnly
+              serviceOfferingId={original?.serviceOfferingId} excludeAppointmentId={original?.id}
               selectedStart={choice?.slot.startsAt ?? ""} invalidService={!!errors.service} slotError={errors.slot}
               onSelectionChange={() => { setChoice(undefined); setError(""); setErrors({}); }}
               onSelect={(selection, slot) => { setChoice({ selection, slot }); setDirty(true); setError(""); setErrors({}); }} /> : null}
-            <label className="block space-y-1 text-sm font-medium">Estado inicial
+            {!edit && <label className="block space-y-1 text-sm font-medium">Estado inicial
               <Select value={status} onChange={event => setStatus(event.target.value === "CONFIRMED" ? "CONFIRMED" : "PENDING")}>
                 <option value="PENDING">Pendiente</option>
                 <option value="CONFIRMED">Confirmado</option>
               </Select>
-            </label>
+            </label>}
             <label className="block space-y-1 text-sm font-medium">Notas del cliente
               <Textarea value={customerNotes} onChange={event => setCustomerNotes(event.target.value)} />
             </label>

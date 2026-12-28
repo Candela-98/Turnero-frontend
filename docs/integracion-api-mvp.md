@@ -75,6 +75,12 @@ Para el MVP, la superficie administrativa admite `OWNER`. No se guardan ID token
 
 La librería concreta puede incorporarse cuando empiece la primera integración real; la decisión de comportamiento anterior no depende de ella.
 
+## TURN-74 — Editar turno
+
+- Al editar, consultar disponibilidad con `exclude_appointment_id` y conservar el offset del horario elegido. Cambiar fecha, profesional o servicio requiere volver a elegir un horario.
+- Enviar a `PATCH /api/v1/appointments/{id}` solo las diferencias en `customer_id`, `staff_member_id`, `service_offering_id`, `starts_at`, `customer_notes` e `internal_notes`. Una nota en `null` se borra. El backend resuelve duración, precio y fin.
+- La respuesta de escritura usa camelCase y hora local del negocio. Usar esa fecha para navegar e invalidar agenda, disponibilidad y detalle. Ante conflicto conservar los datos del formulario y renovar la disponibilidad.
+
 ## Fechas, horarios y dinero
 
 - La zona horaria del negocio es la fuente para agenda y fechas operativas; no asumir la zona del navegador.

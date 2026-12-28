@@ -19,8 +19,8 @@ import { AgendaDateNav } from "./agenda-date-nav";
 import { AgendaFiltersDialog } from "./agenda-filters";
 import { professionalCondition } from "@/lib/appointments/timeline";
 import { AgendaProfessionals, type AgendaStaffChoice } from "./agenda-professionals";
-import { AppointmentCreate } from "@/components/appointments/appointment-create";
-import type { CreatedAppointment } from "@/lib/appointments/create";
+import { AppointmentCreate } from "@/components/appointments/appointment-form";
+import type { SavedAppointment } from "@/lib/appointments/update";
 import { customerKeys } from "@/lib/customers/queries";
 import { AppointmentDetail } from "@/components/appointments/appointment-detail";
 import { AgendaResults } from "./agenda-results";
@@ -34,7 +34,7 @@ export function AgendaPage() {
   const sectionRef=useRef<HTMLElement>(null);
   const contextRef=useRef<HTMLDivElement>(null);
   const openedId=useRef<number|null>(null);
-  const [created, setCreated] = useState<number>();
+  const [notice, setNotice] = useState<{ title: string; error?: boolean }>();
   const nowRef=useRef<HTMLParagraphElement>(null);
   const { business, refreshUser } = useAuth();
   const params = useSearchParams(); const router = useRouter();
@@ -68,14 +68,22 @@ export function AgendaPage() {
     if (nextFilters.status !== "ALL") next.set("status", nextFilters.status);
     router.replace(`/agenda?${next}`, { scroll: false });
   }
-  function showCreatedAppointment(saved: CreatedAppointment) {
+  function refreshAppointments() {
+    void client.invalidateQueries({ queryKey: ["appointments", business?.id] });
+    void client.invalidateQueries({ queryKey: ["appointment-availability", business?.id] });
+  }
+  function showSavedAppointment(saved: SavedAppointment, editing = false) {
     const staffFilter = filters.staff === String(saved.staffMemberId) ? filters.staff : "";
     const statusFilter = filters.status === saved.status ? filters.status : "ALL";
     navigate(saved.startsAt.slice(0, 10), { staff: staffFilter, status: statusFilter });
-    setCreated(saved.id);
-    void client.invalidateQueries({ queryKey: ["appointments", business?.id] });
-    void client.invalidateQueries({ queryKey: ["appointment-availability", business?.id] });
-    void client.invalidateQueries({ queryKey: customerKeys.all(business?.id) });
+    setNotice({ title: editing ? "Turno actualizado" : "Turno creado" });
+    refreshAppointments();
+    if (editing) {
+      void client.invalidateQueries({ queryKey: appointmentKeys.detail(business?.id, saved.id) });
+      openedId.current = null;
+    } else {
+      void client.invalidateQueries({ queryKey: customerKeys.all(business?.id) });
+    }
   }
   const error = config.error ?? interval.error ?? hours.error ?? day.error;
   const forbidden = error instanceof ApiError && error.status === 403;
@@ -114,7 +122,7 @@ export function AgendaPage() {
     </div> : null}
     <div className="min-w-0 space-y-4 px-5 md:space-y-5 md:px-0">
       {date && business && !forbidden ? (
-        <AppointmentCreate date={date} staffMemberId={Number(filters.staff) || undefined} onCreated={showCreatedAppointment} />
+        <AppointmentCreate date={date} staffMemberId={Number(filters.staff) || undefined} onSaved={showSavedAppointment} />
       ) : null}
       {mobile && selectedHours ? <p className="text-xs text-on-surface-variant md:mt-5 md:text-sm" data-testid="agenda-business-hours">{selectedHours.isClosed ? "Negocio cerrado en esta fecha" : `Horario del negocio: ${selectedHours.opensAt}–${selectedHours.closesAt}`}<span className="hidden md:inline"> · Gris: fuera del horario del negocio</span></p> : null}
       {catalog.isError ? <InlineAlert tone="error">No pudimos cargar el selector de profesionales. <Button variant="ghost" onClick={() => void catalog.refetch()}>Reintentar selector</Button></InlineAlert> : null}
@@ -122,9 +130,18 @@ export function AgendaPage() {
         <div role="status" aria-label="Cargando agenda completa" className="space-y-4"><Skeleton className="h-32 w-full" /><Skeleton className="h-32 w-full" /></div> : day.data?.length ?
         <AgendaResults appointments={day.data} timezone={timezone!} date={date} now={now} slotIntervalMinutes={interval.data!} businessHours={selectedHours!} mobileNowRef={nowRef} onOpen={id=>{openedId.current=id;}} /> : <EmptyState icon={<CalendarDays />} title={hasFilters ? "No hay coincidencias" : "No hay turnos este día"} description={hasFilters ? "Probá cambiando o limpiando los filtros." : selectedHours?.isClosed ? "El negocio está cerrado en esta fecha." : "Elegí otra fecha para consultar los turnos."} />}
     </div>
-    {created ? <FloatingAlert key={created} tone="positive" title="Turno creado"
-      dismissLabel="Cerrar aviso" onDismiss={() => setCreated(undefined)}>Ya podés consultarlo en la agenda.</FloatingAlert> : null}
-    <AppointmentDetail rawId={params.get("appointment")} timezone={timezone} onClose={()=>{
+    {notice && <FloatingAlert key={notice.title} tone={notice.error ? "error" : "positive"} title={notice.title}
+      dismissLabel="Cerrar aviso" onDismiss={() => setNotice(undefined)}>
+      {notice.error ? "Actualizamos la agenda. Revisá el turno y sus datos antes de volver a intentar." : "Ya podés consultarlo en la agenda."}
+    </FloatingAlert>}
+    <AppointmentDetail key={params.get("appointment")} onSaved={saved => showSavedAppointment(saved, true)}
+      onMissing={() => {
+        openedId.current = null;
+        navigate(date);
+        refreshAppointments();
+        void client.invalidateQueries({ queryKey: appointmentKeys.detail(business?.id, Number(params.get("appointment"))) });
+        setNotice({ title: "El turno o uno de sus datos ya no está disponible", error: true });
+      }} rawId={params.get("appointment")} timezone={timezone} onClose={()=>{
       if(openedId.current!==null) { router.back(); } else { const next=new URLSearchParams(params.toString());next.delete("appointment");router.replace(`/agenda${next.size?`?${next}`:""}`,{scroll:false}); }
     }} onRestoreFocus={()=>{ const element=openedId.current===null ? null : Array.from(document.querySelectorAll<HTMLElement>(`[data-appointment-link="${openedId.current}"]`)).find(candidate=>candidate.getClientRects().length>0);(element ?? contextRef.current ?? sectionRef.current)?.focus({preventScroll:true}); }} />
   </AdminPageSection>;
