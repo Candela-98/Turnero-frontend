@@ -213,7 +213,6 @@ export function AppointmentForm({ date, staffMemberId, onSaved, open, setOpen, e
   }
 
   return (
-    <>
       <ResponsiveDialog open={open} onOpenChange={next => { if (next) setOpen(true); else close(); }}
         title={edit ? "Editar turno" : "Nuevo turno"} variant="drawer" closeLabel={edit ? "Cerrar edición" : "Cerrar nuevo turno"} closeDisabled={saving}
         trigger={edit ? undefined : <Button type="button"><Plus aria-hidden="true" />Nuevo turno</Button>}
@@ -337,8 +336,8 @@ export function AppointmentForm({ date, staffMemberId, onSaved, open, setOpen, e
             </label>
           </fieldset>
         </form>
+        {/* Keep touch events from the confirmation inside the drawer's React tree. */}
+        <ConfirmDiscardDialog open={discard} onOpenChange={setDiscard} onDiscard={resetAndClose} />
       </ResponsiveDialog>
-      <ConfirmDiscardDialog open={discard} onOpenChange={setDiscard} onDiscard={resetAndClose} />
-    </>
   );
 }

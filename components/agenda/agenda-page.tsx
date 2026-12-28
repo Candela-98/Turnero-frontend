@@ -34,6 +34,7 @@ export function AgendaPage() {
   const sectionRef=useRef<HTMLElement>(null);
   const contextRef=useRef<HTMLDivElement>(null);
   const openedId=useRef<number|null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   const openedPageY = useRef<number | null>(null);
   const pendingCard = useRef<{ id: number; date: string; filters: AgendaFilters; reveal: boolean; pageY: number | null } | null>(null);
   const [notice, setNotice] = useState<{ title: string; error?: boolean; reveal?: boolean }>();
@@ -87,7 +88,8 @@ export function AgendaPage() {
     setNotice({ title: kind === "created" ? "Turno creado" : "Turno actualizado", reveal });
     refreshAppointments();
     if (kind !== "created") {
-      void client.invalidateQueries({ queryKey: appointmentKeys.detail(business?.id, saved.id) });
+      // PATCH returns a summary. Reopening must wait for the full, updated detail.
+      client.removeQueries({ queryKey: appointmentKeys.detail(business?.id, saved.id), exact: true });
       openedId.current = null;
     } else {
       void client.invalidateQueries({ queryKey: customerKeys.all(business?.id) });
@@ -106,10 +108,19 @@ export function AgendaPage() {
       if (pendingCard.current !== target || !sectionRef.current) return;
       pendingCard.current = null;
       if (!target.reveal && target.pageY !== null) window.scrollTo({ top: target.pageY, behavior: "instant" });
-      showSavedCard(sectionRef.current, target.id, target.reveal);
+      const card = showSavedCard(sectionRef.current, target.id, target.reveal);
+      const alert = noticeRef.current;
+      if (!target.reveal && mobile && card && alert) {
+        const bounds = card.getBoundingClientRect();
+        const message = alert.getBoundingClientRect();
+        if (bounds.bottom > message.top && bounds.top < message.bottom) {
+          // Keep the list still. Move just the notice above the edited appointment.
+          alert.style.setProperty("--agenda-notice-shift", `${Math.min(message.top, message.bottom - bounds.top + 12)}px`);
+        }
+      }
     });
     return () => cancelAnimationFrame(frame);
-  }, [notice, params, date, filters.staff, filters.status, busy, day.isFetching, day.data, error]);
+  }, [notice, params, date, mobile, filters.staff, filters.status, busy, day.isFetching, day.data, error]);
   const hoursFailed = hours.isError && !config.isError && !interval.isError;
   const hasFilters = Boolean(filters.staff) || filters.status !== "ALL";
   return <AdminPageSection ref={sectionRef} tabIndex={-1} className={notice?.reveal ? "max-w-none pb-36 md:pb-8" : "max-w-none"}>
@@ -150,9 +161,11 @@ export function AgendaPage() {
       {catalog.isError ? <InlineAlert tone="error">No pudimos cargar el selector de profesionales. <Button variant="ghost" onClick={() => void catalog.refetch()}>Reintentar selector</Button></InlineAlert> : null}
       {error ? <InlineAlert tone="error">{forbidden ? "No tenés acceso a la agenda." : interval.isError && !config.isError ? "No pudimos cargar el intervalo de agenda." : hoursFailed ? "No pudimos cargar los horarios del negocio." : "No pudimos cargar la agenda completa."}{!forbidden ? <Button variant="ghost" onClick={() => void (config.isError ? config.refetch() : interval.isError ? interval.refetch() : hours.isError ? hours.refetch() : day.refetch())}>{interval.isError && !config.isError ? "Reintentar intervalo" : hoursFailed ? "Reintentar horarios" : "Reintentar agenda"}</Button> : null}</InlineAlert> : busy ?
         <div role="status" aria-label="Cargando agenda completa" className="space-y-4"><Skeleton className="h-32 w-full" /><Skeleton className="h-32 w-full" /></div> : day.data?.length ?
-        <AgendaResults appointments={day.data} timezone={timezone!} date={date} now={now} slotIntervalMinutes={interval.data!} businessHours={selectedHours!} mobileNowRef={nowRef} onOpen={id => { pendingCard.current = null; openedId.current = id; openedPageY.current = window.scrollY; }} /> : <EmptyState icon={<CalendarDays />} title={hasFilters ? "No hay coincidencias" : "No hay turnos este día"} description={hasFilters ? "Probá cambiando o limpiando los filtros." : selectedHours?.isClosed ? "El negocio está cerrado en esta fecha." : "Elegí otra fecha para consultar los turnos."} />}
+        <AgendaResults appointments={day.data} timezone={timezone!} date={date} now={now} slotIntervalMinutes={interval.data!} businessHours={selectedHours!} mobileNowRef={nowRef} onOpen={id => { pendingCard.current = null; setNotice(undefined); openedId.current = id; openedPageY.current = window.scrollY; }} /> : <EmptyState icon={<CalendarDays />} title={hasFilters ? "No hay coincidencias" : "No hay turnos este día"} description={hasFilters ? "Probá cambiando o limpiando los filtros." : selectedHours?.isClosed ? "El negocio está cerrado en esta fecha." : "Elegí otra fecha para consultar los turnos."} />}
     </div>
-    {notice && <FloatingAlert key={notice.title} tone={notice.error ? "error" : "positive"} title={notice.title}
+    {notice && <FloatingAlert ref={noticeRef} key={notice.title}
+      className="max-md:-translate-y-[var(--agenda-notice-shift,0px)]"
+      tone={notice.error ? "error" : "positive"} title={notice.title}
       dismissLabel="Cerrar aviso" onDismiss={() => setNotice(undefined)}>
       {notice.error ? "Actualizamos la agenda. Revisá el turno y sus datos antes de volver a intentar." : "Ya podés consultarlo en la agenda."}
     </FloatingAlert>}

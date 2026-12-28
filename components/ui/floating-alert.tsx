@@ -1,12 +1,13 @@
 "use client";
 
-import { type ReactNode, useContext, useEffect, useEffectEvent, useState } from "react";
+import { type ReactNode, type Ref, useContext, useEffect, useEffectEvent, useState } from "react";
 
 import { InlineAlert } from "@/components/ui/inline-alert";
 import { cn } from "@/lib/utils";
 import { SaveFeedbackContext } from "./save-feedback-context";
 
 export type FloatingAlertProps = {
+  ref?: Ref<HTMLDivElement>;
   autoDismissMs?: number;
   className?: string;
   placement?: "dialog" | "viewport";
@@ -18,7 +19,7 @@ export type FloatingAlertProps = {
 };
 
 /** Viewport feedback follows scroll by default. Dialog feedback must be explicit. */
-export function FloatingAlert({ autoDismissMs, className, placement = "viewport", children, dismissLabel, onDismiss, title, tone }: FloatingAlertProps) {
+export function FloatingAlert({ ref, autoDismissMs, className, placement = "viewport", children, dismissLabel, onDismiss, title, tone }: FloatingAlertProps) {
   const aboveSaveAction = useContext(SaveFeedbackContext);
   const [isHovered, setIsHovered] = useState(false);
   const [hasFocus, setHasFocus] = useState(false);
@@ -33,6 +34,7 @@ export function FloatingAlert({ autoDismissMs, className, placement = "viewport"
 
   return (
     <div
+      ref={ref}
       className={cn(
         placement === "dialog" ? "relative w-full" : "pointer-events-none fixed inset-x-4 bottom-[calc(5.75rem+env(safe-area-inset-bottom))] z-50 max-h-[calc(100dvh-11rem)] overflow-y-auto md:inset-x-auto md:bottom-6 md:right-6 md:w-[min(28rem,calc(100vw-23rem))]",
         placement === "viewport" && aboveSaveAction && "bottom-[calc(9.5rem+env(safe-area-inset-bottom))] md:bottom-44",

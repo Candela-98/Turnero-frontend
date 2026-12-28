@@ -129,3 +129,5 @@ Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fec
 ### Agenda después de guardar (TURN-74)
 
 Al crear o reprogramar, esperar la fecha y los filtros de destino y la respuesta completa del día. Ubicar una sola vez el enlace visible del turno por ID, darle foco y resaltar la tarjeta durante dos segundos sin cambiar el color del estado. Respetar la preferencia de movimiento reducido. Editar solo notas o cliente conserva la posición de lectura. El reloj y los refrescos posteriores respetan el desplazamiento manual.
+
+Al reabrir el turno editado, mostrar el estado de carga hasta recibir el detalle actualizado. Habilitar «Editar turno» con los datos completos. Al elegir «Seguir editando», cerrar solo la confirmación y mantener el borrador.

@@ -103,3 +103,5 @@ Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fec
 ### Agenda después de guardar (TURN-74)
 
 Al crear o reprogramar, revelar el turno en la lista cronológica y dejar espacio al final para que el aviso flotante y la navegación no tapen la tarjeta. Editar solo notas o cliente conserva la posición. El resaltado dura dos segundos y se evita el desplazamiento animado si el usuario prefiere movimiento reducido.
+
+En Agenda, si el aviso de éxito tapa la tarjeta editada, ubicarlo 12 px por encima de ella mientras esté visible. Mantener la posición de lectura al guardar y al cerrar el aviso. Probar «Seguir editando» con un toque tanto desde Cancelar como desde la X.

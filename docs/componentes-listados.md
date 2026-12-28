@@ -187,3 +187,5 @@ Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fec
 ### Agenda después de guardar (TURN-74)
 
 `AgendaPage` conserva los resultados mientras actualiza el mismo día. Al recibir los datos de destino, `showSavedCard` ubica la tarjeta visible por ID entre la grilla y la lista, devuelve el foco al enlace y resalta el turno. La navegación manual descarta el posicionamiento pendiente.
+
+Montar la confirmación de descarte dentro de `ResponsiveDialog` para que el toque sobre «Seguir editando» pertenezca al panel. El portal de Radix conserva la superposición visual. Al guardar, retirar de la caché únicamente el detalle del turno editado. El resumen de la respuesta no contiene el detalle enriquecido.

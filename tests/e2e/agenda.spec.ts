@@ -1067,12 +1067,33 @@ test.describe("TURN-74 · edición administrativa", () => {
     });
   });
 
+  test("Seguir editando cierra solo la confirmación y conserva el borrador", async ({ page }) => {
+    const press = async (name: string) => {
+      const button = page.getByRole("button", { name, exact: true });
+      if (page.viewportSize()!.width < 768) await button.tap();
+      else await button.click();
+    };
+    await open(page);
+    const notes = edit(page).getByLabel("Notas internas");
+    await notes.fill("Conservar borrador");
+    for (const trigger of ["Cancelar", "Cerrar edición"]) {
+      await press(trigger);
+      await press("Seguir editando");
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(notes).toHaveValue("Conservar borrador");
+      await expect(save(page)).toBeEnabled();
+    }
+    await press("Cancelar");
+    await press("Descartar");
+    await expect(page.getByRole("dialog", { name: "Detalle del turno" })).toContainText("Nota interna");
+  });
+
   for (const action of ["hora", "notas", "cliente"] as const) {
     test(`mantiene el contexto al guardar cambios de ${action} con la agenda desplazada`, async ({ page }) => {
       const moving = action === "hora";
       if (moving) await page.emulateMedia({ reducedMotion: "reduce" });
       // Put the appointment in the last column and below the fold in the mobile list.
-      const selected = { ...original, starts_at: at("14:00"), ends_at: at("14:30"),
+      const selected = { ...original, starts_at: at(moving ? "14:00" : "16:30"), ends_at: at(moving ? "14:30" : "17:00"),
         staff_member: { ...original.staff_member, name: "Zoe" } };
       const others = Array.from({ length: 12 }, (_, index) => ({
         ...original, id: index + 2, staff_member_id: index + 2,
@@ -1100,7 +1121,7 @@ test.describe("TURN-74 · edición administrativa", () => {
       });
       await page.route("**/availability/slots?*", route => route.fulfill({ json: {
         date: day, timezone: "America/Argentina/Buenos_Aires", staff_member_id: 1, service_offering_id: 1,
-        slots: [{ starts_at: at("14:00"), ends_at: at("14:30"), available: true },
+        slots: [{ starts_at: selected.starts_at, ends_at: selected.ends_at, available: true },
           { starts_at: at("16:15"), ends_at: at("16:45"), available: true }],
       } }));
       await page.goto(`/agenda?date=${day}`);
@@ -1139,6 +1160,10 @@ test.describe("TURN-74 · edición administrativa", () => {
         await expect.poll(position).toMatchObject({ page: 0, top: 0 });
       } else {
         if (action === "cliente") await expect(card).toContainText("Ana Pérez");
+        expect(await position()).toEqual(before);
+        await expectCardUncovered(page, 1);
+        await expect(page.getByTestId("floating-alert")).toBeInViewport();
+        await page.getByRole("button", { name: "Cerrar aviso" }).click();
         expect(await position()).toEqual(before);
       }
     });
@@ -1228,8 +1253,24 @@ test.describe("TURN-74 · edición administrativa", () => {
     await expectCardUncovered(page, 1);
     const link = list(page).getByRole("link", { name: /Ana Pérez.*Barba/ });
     await expect(link).toBeVisible();
-    await link.click();
+    // The old detail must never be visible or editable while the new GET is pending.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route(endpoint, async route => {
+      await pending;
+      await route.fulfill({ json: updated });
+    });
+    try {
+      await link.click();
+      const detail = page.getByRole("dialog", { name: "Detalle del turno" });
+      await expect(detail.getByRole("status", { name: "Cargando detalle" })).toBeVisible();
+      await expect(detail).not.toContainText("Cliente 1");
+      await expect(detail.getByRole("button", { name: "Editar turno" })).toHaveCount(0);
+    } finally {
+      release();
+    }
     await expect(page.getByRole("dialog").getByText("Nueva nota")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Editar turno" })).toBeEnabled();
     expect(writes).toBe(2);
   });
 

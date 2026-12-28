@@ -32,6 +32,7 @@ export function showSavedCard(section: HTMLElement, id: number, reveal: boolean)
     { boxShadow: ring, offset: reduced ? 1 : 0.8 },
     { boxShadow: "inset 0 0 0 2px transparent, var(--shadow-soft)" },
   ], { id: "saved-appointment", duration: 2000 });
+  return card;
 }
 
 export function AgendaAppointmentCard({ appointment: a, timezone, compact = false, onOpen }: { appointment: Appointment; timezone: string; compact?: boolean; onOpen?: (id:number)=>void }) {
@@ -110,7 +111,8 @@ export function AgendaResults({ appointments, timezone, date, now, slotIntervalM
               <span>{businessHours.isClosed ? "Negocio cerrado" : "Fuera del horario del negocio"}</span>
             </div>)}
             {timeline.ticks.map(tick => <div key={tick.minute} aria-hidden="true" className="absolute inset-x-0 border-t border-outline-variant" style={{ top: (tick.minute - timeline.start) * MINUTE_HEIGHT }} />)}
-            {p.items.map(item => <div key={item.appointment.id} className="absolute px-1.5 pb-1.5" data-testid="agenda-positioned-appointment"
+            {/* A rescheduled slot needs fresh layout coordinates before scrollIntoView runs. */}
+            {p.items.map(item => <div key={`${item.appointment.id}:${item.start}`} className="absolute px-1.5 pb-1.5" data-testid="agenda-positioned-appointment"
               style={{ top: (item.start - timeline.start) * MINUTE_HEIGHT, height: (item.end - item.start) * MINUTE_HEIGHT, left: `${100 * item.lane / item.lanes}%`, width: `${100 / item.lanes}%` }}>
               <AgendaAppointmentCard appointment={item.appointment} timezone={timezone} compact onOpen={onOpen} />
             </div>)}
