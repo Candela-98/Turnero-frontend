@@ -14,6 +14,24 @@ const appointments = Array.from({ length: 106 }, (_, index) => ({
 }));
 function filterTrigger(page: Page) { return page.getByRole("button",{name:page.viewportSize()!.width<768 ? /^Estado/ : /^Profesional:/}); }
 function list(page: Page) { return page.getByTestId(page.viewportSize()!.width < 768 ? "mobile-agenda-list" : "desktop-agenda-board"); }
+async function expectSavedCard(page: Page, id: number) {
+  const card = list(page).locator(`[data-appointment-id="${id}"]`);
+  await expect(list(page).locator(`[data-appointment-link="${id}"]`)).toBeFocused();
+  await expect.poll(() => card.evaluate(el =>
+    el.getAnimations().find(animation => animation.id === "saved-appointment")?.effect?.getTiming().duration,
+  )).toBe(2000);
+}
+
+async function expectCardUncovered(page: Page, id: number) {
+  const card = list(page).locator(`[data-appointment-id="${id}"]`);
+  await expect(card).toBeInViewport({ ratio: 0.99 });
+  await expect.poll(() => card.evaluate(el => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return [left + 12, right - 12].every(x => [top + 12, bottom - 12].every(y =>
+      el.contains(document.elementFromPoint(x, y))));
+  })).toBe(true);
+}
+
 async function session(page: Page, expired = false) {
   await page.route("**/api/backend/api/v1/auth/me", route => route.fulfill({ status: expired ? 401 : 200, json: expired ? { code: "UNAUTHORIZED" } : {
     business: { id: 10, name: "Barber Studio", onboarding_status: "READY", slug: "barber-studio" },
@@ -868,6 +886,8 @@ test.describe("TURN-71 y TURN-72", () => {
       await expect(page.getByText("Turno creado", { exact: true })).toBeVisible();
       await expect(list(page).getByText("Cliente del alta")).toBeVisible();
       await expect(page).not.toHaveURL(/status=COMPLETED/);
+      await expectSavedCard(page, 999);
+      await expectCardUncovered(page, 999);
       expect(posts).toBe(mode === "quick" ? 2 : 1);
       await expectAdminViewport(page);
     });
@@ -986,14 +1006,15 @@ test.describe("TURN-71 y TURN-72", () => {
     await expect(list(page).getByRole("link", { name: /09:15 – 09:30 · Ana Pérez · Barba premium/ })).toBeVisible();
     if (info.project.name === "desktop") {
       await expect(list(page).getByTestId("agenda-time-axis")).toHaveAttribute("data-slot-interval", "30");
-      const ticks = list(page).getByTestId("agenda-time-tick");
-      const start = ticks.filter({ hasText: "09:00" });
-      const y = (await start.boundingBox())!.y;
-      const half = ((await ticks.filter({ hasText: "09:30" }).boundingBox())!.y - y) / 2;
-      const slot = list(page).getByTestId("agenda-positioned-appointment").filter({ hasText: "Ana Pérez" });
-      const box = (await slot.boundingBox())!;
-      expect(box.y).toBeCloseTo(y + half, 0);
-      expect(box.height).toBeCloseTo(half, 0);
+      // Measure the slot and ticks in one frame, even during the scroll to the new booking.
+      const geometry = await list(page).evaluate(board => {
+        const top = (minute: number) => board.querySelector(`[data-minute="${minute}"]`)!.getBoundingClientRect().top;
+        const slot = board.querySelector('[data-appointment-id="3"]')!.closest('[data-testid="agenda-positioned-appointment"]')!;
+        const box = slot.getBoundingClientRect();
+        return { offset: box.top - top(540), height: box.height, half: (top(570) - top(540)) / 2 };
+      });
+      expect(geometry.offset).toBeCloseTo(geometry.half, 0);
+      expect(geometry.height).toBeCloseTo(geometry.half, 0);
     } else {
       await expect(list(page).getByRole("heading", { name: "09:15" })).toBeVisible();
     }
@@ -1045,6 +1066,83 @@ test.describe("TURN-74 · edición administrativa", () => {
       } });
     });
   });
+
+  for (const action of ["hora", "notas", "cliente"] as const) {
+    test(`mantiene el contexto al guardar cambios de ${action} con la agenda desplazada`, async ({ page }) => {
+      const moving = action === "hora";
+      if (moving) await page.emulateMedia({ reducedMotion: "reduce" });
+      // Put the appointment in the last column and below the fold in the mobile list.
+      const selected = { ...original, starts_at: at("14:00"), ends_at: at("14:30"),
+        staff_member: { ...original.staff_member, name: "Zoe" } };
+      const others = Array.from({ length: 12 }, (_, index) => ({
+        ...original, id: index + 2, staff_member_id: index + 2,
+        staff_member: { ...original.staff_member, id: index + 2, name: `Profesional ${index + 2}` },
+        customer: { ...original.customer, id: index + 2, name: `Otro ${index}` },
+        starts_at: at(`${9 + Math.floor(index / 2)}`.padStart(2, "0") + (index % 2 ? ":30" : ":00")),
+        ends_at: at(`${9 + Math.floor((index + 1) / 2)}`.padStart(2, "0") + (index % 2 ? ":00" : ":30")),
+      }));
+      let saved = false;
+      let release!: () => void;
+      const refresh = new Promise<void>(resolve => { release = resolve; });
+      await page.route(endpoint, route => {
+        if (route.request().method() === "GET") return route.fulfill({ json: selected });
+        const patch = route.request().postDataJSON();
+        saved = true;
+        Object.assign(selected, patch);
+        if (moving) selected.ends_at = at("16:45");
+        if (action === "cliente") selected.customer = { ...selected.customer, id: 2, name: "Ana Pérez" };
+        return route.fulfill({ json: { id: 1, staffMemberId: 1, startsAt: selected.starts_at.slice(0, 19), status: "PENDING" } });
+      });
+      await page.route("**/api/v1/appointments?*", async route => {
+        if (saved) await refresh;
+        return route.fulfill({ json: { data: [...others, selected],
+          page: { number: 0, size: 100, total_elements: 13, total_pages: 1 } } });
+      });
+      await page.route("**/availability/slots?*", route => route.fulfill({ json: {
+        date: day, timezone: "America/Argentina/Buenos_Aires", staff_member_id: 1, service_offering_id: 1,
+        slots: [{ starts_at: at("14:00"), ends_at: at("14:30"), available: true },
+          { starts_at: at("16:15"), ends_at: at("16:45"), available: true }],
+      } }));
+      await page.goto(`/agenda?date=${day}`);
+      const board = list(page);
+      const card = board.locator('[data-appointment-id="1"]');
+      const position = () => board.evaluate(el => ({ page: scrollY, top: el.scrollTop, left: el.scrollLeft }));
+      await card.evaluate(el => el.scrollIntoView({ block: "center", inline: "center" }));
+      const before = await position();
+      expect(before.page).toBeGreaterThan(0);
+      if (page.viewportSize()!.width >= 768) {
+        expect(before.top).toBeGreaterThan(120);
+        expect(before.left).toBeGreaterThan(0);
+      }
+      await card.click();
+      await page.getByRole("button", { name: "Editar turno" }).click();
+      if (moving) await edit(page).getByText("16:15 – 16:45", { exact: true }).click();
+      if (action === "notas") await edit(page).getByLabel("Notas internas").fill("Otra nota");
+      if (action === "cliente") {
+        await edit(page).getByRole("button", { name: "Cambiar cliente" }).click();
+        await edit(page).getByRole("searchbox").fill("Ana");
+        await edit(page).getByRole("button", { name: "Ana Pérez" }).click();
+      }
+      await save(page).click();
+      await expect(edit(page)).toHaveCount(0);
+      await expect(page.getByText("Turno actualizado", { exact: true })).toBeVisible();
+      await expect(board).toBeVisible();
+      if (moving) await board.evaluate(el => { el.scrollLeft = 0; });
+      release();
+      await expectSavedCard(page, 1);
+      if (moving) {
+        await expect(card).toContainText("16:15");
+        await expectCardUncovered(page, 1);
+        await expect.poll(() => card.evaluate(el => el.getAnimations().length)).toBe(0);
+        await board.evaluate(el => { el.scrollTop = 0; window.scrollTo(0, 0); });
+        await page.clock.fastForward(65_000);
+        await expect.poll(position).toMatchObject({ page: 0, top: 0 });
+      } else {
+        if (action === "cliente") await expect(card).toContainText("Ana Pérez");
+        expect(await position()).toEqual(before);
+      }
+    });
+  }
 
   test("precarga, compara, confirma el descarte y permite borrar una sola nota", async ({ page }, info) => {
     let writes = 0;
@@ -1126,6 +1224,8 @@ test.describe("TURN-74 · edición administrativa", () => {
     await dialog.getByText("09:15 – 09:30", { exact: true }).click();
     await save(page).click();
     await expect(page).toHaveURL(/date=2026-10-23&status=PENDING$/);
+    await expectSavedCard(page, 1);
+    await expectCardUncovered(page, 1);
     const link = list(page).getByRole("link", { name: /Ana Pérez.*Barba/ });
     await expect(link).toBeVisible();
     await link.click();

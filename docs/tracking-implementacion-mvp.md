@@ -635,3 +635,5 @@ QA manual con Brave y PostgreSQL local. Se verificaron cliente existente pendien
 ### TURN-74 — Edición de turnos
 
 Desde el detalle, el formulario de alta precarga cliente existente, fecha, profesional, servicio, horario y notas. El guardado exige cambios efectivos. Los turnos cerrados solo permiten editar notas. Al reprogramar se excluye el propio turno y se conservan los filtros compatibles con el resultado. Se cubren el descarte, los conflictos, los errores y la actualización de agenda y detalle en escritorio y móvil. Depende del PATCH de TURN-109.
+
+En el seguimiento de QA de TURN-74 se corrigió la pérdida de posición después de guardar. Alta y reprogramación llevan al turno guardado en la grilla o la lista. Las ediciones de notas o cliente conservan la posición. Se agregaron regresiones de Playwright para ambas vistas.

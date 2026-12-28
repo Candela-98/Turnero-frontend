@@ -14,10 +14,10 @@ import { professionalCondition } from "@/lib/appointments/timeline";
 import { formatPriceCents } from "@/lib/format/money";
 
 import { AppointmentForm } from "./appointment-form";
-import type { SavedAppointment } from "@/lib/appointments/update";
+import type { AppointmentSaveKind, SavedAppointment } from "@/lib/appointments/update";
 
 type AppointmentDetailProps = {
-  onSaved: (saved: SavedAppointment) => void;
+  onSaved: (saved: SavedAppointment, kind: AppointmentSaveKind) => void;
   onMissing: () => void;
   rawId: string | null;
   timezone?: string;

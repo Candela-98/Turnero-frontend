@@ -9,7 +9,7 @@ import { Button, ConfirmDiscardDialog, InlineAlert, Input, ResponsiveDialog, Sav
 import { ApiError } from "@/lib/api/client";
 import type { Appointment } from "@/lib/appointments/api";
 import { clockTime, readableDate } from "@/lib/appointments/dates";
-import { appointmentChanges, updateAppointment, type SavedAppointment, type ScheduleChoice } from "@/lib/appointments/update";
+import { appointmentChanges, updateAppointment, type AppointmentSaveKind, type SavedAppointment, type ScheduleChoice } from "@/lib/appointments/update";
 import { createAppointment, type InitialAppointmentStatus } from "@/lib/appointments/create";
 import { getCustomers, type CustomerSummary } from "@/lib/customers/api";
 import { customerKeys } from "@/lib/customers/queries";
@@ -19,7 +19,7 @@ import { AppointmentAvailability } from "./appointment-availability";
 type Props = {
   date: string;
   staffMemberId?: number;
-  onSaved: (appointment: SavedAppointment) => void;
+  onSaved: (appointment: SavedAppointment, kind: AppointmentSaveKind) => void;
 };
 
 export function AppointmentCreate(props: Props) {
@@ -149,12 +149,13 @@ export function AppointmentForm({ date, staffMemberId, onSaved, open, setOpen, e
     try {
       if (original) {
         if (!changes) return;
-        onSaved(await updateAppointment(original.id, changes));
+        const kind = changes.starts_at || changes.staff_member_id ? "rescheduled" : "updated";
+        onSaved(await updateAppointment(original.id, changes), kind);
       } else {
         const saved = await createAppointment(choice.selection, choice.slot,
           mode === "existing" && customer ? { id: customer.id } : { name, phone, email },
           status, customerNotes, internalNotes);
-        onSaved(saved);
+        onSaved(saved, "created");
         resetAndClose();
       }
     } catch (failure) {

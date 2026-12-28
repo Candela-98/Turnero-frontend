@@ -3,6 +3,7 @@ import type { Appointment } from "./api";
 import type { AvailabilitySelection, AppointmentSlot } from "./availability";
 
 export type ScheduleChoice = { selection: AvailabilitySelection; slot: AppointmentSlot };
+export type AppointmentSaveKind = "created" | "rescheduled" | "updated";
 export type SavedAppointment = Pick<Appointment, "id" | "staffMemberId" | "startsAt" | "status">;
 type Editable = Pick<Appointment, "customerId" | "staffMemberId" | "serviceOfferingId" | "startsAt" | "customerNotes" | "internalNotes">;
 
