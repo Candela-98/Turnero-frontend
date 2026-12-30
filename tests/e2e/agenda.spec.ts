@@ -1221,8 +1221,15 @@ test.describe("TURN-74 · edición administrativa", () => {
     await page.route("**/api/v1/appointments?*", route => route.fulfill({ json: {
       data: [writes === 2 ? updated : original], page: { number: 0, size: 100, total_elements: 1, total_pages: 1 },
     } }));
+    // A detail refetch can start as soon as PATCH succeeds, before the drawer closes.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
     await page.route(endpoint, async route => {
-      if (route.request().method() !== "PATCH") return route.fulfill({ json: writes === 2 ? updated : original });
+      if (route.request().method() !== "PATCH") {
+        if (writes < 2) return route.fulfill({ json: original });
+        await pending;
+        return route.fulfill({ json: updated });
+      }
       writes++;
       if (writes === 1) return route.fulfill({ status: 409, json: { code: "SLOT_UNAVAILABLE" } });
       expect(route.request().postDataJSON()).toEqual({ customer_id: 2, staff_member_id: 2, service_offering_id: 2,
@@ -1247,20 +1254,13 @@ test.describe("TURN-74 · edición administrativa", () => {
     await expect(save(page)).toBeDisabled();
     expect(availableReads).toBeGreaterThanOrEqual(2);
     await dialog.getByText("09:15 – 09:30", { exact: true }).click();
-    await save(page).click();
-    await expect(page).toHaveURL(/date=2026-10-23&status=PENDING$/);
-    await expectSavedCard(page, 1);
-    await expectCardUncovered(page, 1);
-    const link = list(page).getByRole("link", { name: /Ana Pérez.*Barba/ });
-    await expect(link).toBeVisible();
-    // The old detail must never be visible or editable while the new GET is pending.
-    let release!: () => void;
-    const pending = new Promise<void>(resolve => { release = resolve; });
-    await page.route(endpoint, async route => {
-      await pending;
-      await route.fulfill({ json: updated });
-    });
     try {
+      await save(page).click();
+      await expect(page).toHaveURL(/date=2026-10-23&status=PENDING$/);
+      await expectSavedCard(page, 1);
+      await expectCardUncovered(page, 1);
+      const link = list(page).getByRole("link", { name: /Ana Pérez.*Barba/ });
+      await expect(link).toBeVisible();
       await link.click();
       const detail = page.getByRole("dialog", { name: "Detalle del turno" });
       await expect(detail.getByRole("status", { name: "Cargando detalle" })).toBeVisible();
