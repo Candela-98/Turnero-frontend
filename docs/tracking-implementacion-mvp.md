@@ -631,3 +631,11 @@ Nuevo turno abre un panel lateral en escritorio y ocupa la pantalla en móvil. E
 En «Cliente existente», el buscador empieza vacío. Consulta por nombre, teléfono o email a partir de dos caracteres y tras 300 ms sin escribir. Al editar la búsqueda se ocultan los resultados anteriores y se vuelve a la primera página. «Cambiar cliente» conserva el texto y devuelve el foco al buscador.
 
 QA manual con Brave y PostgreSQL local. Se verificaron cliente existente pendiente, cliente rápido confirmado, servicios de 15 minutos y un conflicto real entre dos pestañas que conservó el formulario y retiró el slot ocupado.
+
+### TURN-74 — Edición de turnos
+
+Desde el detalle, el formulario de alta precarga cliente existente, fecha, profesional, servicio, horario y notas. El guardado exige cambios efectivos. Los turnos cerrados solo permiten editar notas. Al reprogramar se excluye el propio turno y se conservan los filtros compatibles con el resultado. Se cubren el descarte, los conflictos, los errores y la actualización de agenda y detalle en escritorio y móvil. Depende del PATCH de TURN-109.
+
+En el seguimiento de QA de TURN-74 se corrigió la pérdida de posición después de guardar. Alta y reprogramación llevan al turno guardado en la grilla o la lista. Las ediciones de notas o cliente conservan la posición. Se agregaron regresiones de Playwright para ambas vistas.
+
+La segunda revisión de TURN-74 cubre la confirmación táctil, la visibilidad del último turno frente al aviso de éxito y la reapertura del detalle con respuesta demorada. El desplazamiento de escritorio también se prueba con el turno en la última columna.

@@ -99,3 +99,9 @@ En tarjetas desktop, el cliente ocupa una sola línea con puntos suspensivos par
 ### TURN-73 — Detalle real de turno (2026-11-12)
 
 Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fecha y filtros y abren un drawer desktop/pantalla completa mobile con `ResponsiveDialog` opt-in. La consulta por ID usa BFF, señal de cancelación y clave aislada `appointment-detail` por negocio e ID; no consulta entidades relacionadas por separado ni reutiliza datos de lista como detalle fresco. Se muestran datos enriquecidos, estados históricos, duración/precio del turno, origen y notas. No incluye acciones de escritura. Soporta recarga, Atrás/Adelante, cierre por Escape y restauración de foco a la tarjeta visible. ID inválido y 404 se muestran como inexistente, 403 conserva sesión y errores recuperables ofrecen reintento.
+
+### Agenda después de guardar (TURN-74)
+
+Al crear o reprogramar, revelar el turno en la lista cronológica y dejar espacio al final para que el aviso flotante y la navegación no tapen la tarjeta. Editar solo notas o cliente conserva la posición. El resaltado dura dos segundos y se evita el desplazamiento animado si el usuario prefiere movimiento reducido.
+
+En Agenda, si el aviso de éxito tapa la tarjeta editada, ubicarlo 12 px por encima de ella mientras esté visible. Mantener la posición de lectura al guardar y al cerrar el aviso. Probar «Seguir editando» con un toque tanto desde Cancelar como desde la X.

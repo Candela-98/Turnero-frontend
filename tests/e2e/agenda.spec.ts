@@ -14,6 +14,24 @@ const appointments = Array.from({ length: 106 }, (_, index) => ({
 }));
 function filterTrigger(page: Page) { return page.getByRole("button",{name:page.viewportSize()!.width<768 ? /^Estado/ : /^Profesional:/}); }
 function list(page: Page) { return page.getByTestId(page.viewportSize()!.width < 768 ? "mobile-agenda-list" : "desktop-agenda-board"); }
+async function expectSavedCard(page: Page, id: number) {
+  const card = list(page).locator(`[data-appointment-id="${id}"]`);
+  await expect(list(page).locator(`[data-appointment-link="${id}"]`)).toBeFocused();
+  await expect.poll(() => card.evaluate(el =>
+    el.getAnimations().find(animation => animation.id === "saved-appointment")?.effect?.getTiming().duration,
+  )).toBe(2000);
+}
+
+async function expectCardUncovered(page: Page, id: number) {
+  const card = list(page).locator(`[data-appointment-id="${id}"]`);
+  await expect(card).toBeInViewport({ ratio: 0.99 });
+  await expect.poll(() => card.evaluate(el => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return [left + 12, right - 12].every(x => [top + 12, bottom - 12].every(y =>
+      el.contains(document.elementFromPoint(x, y))));
+  })).toBe(true);
+}
+
 async function session(page: Page, expired = false) {
   await page.route("**/api/backend/api/v1/auth/me", route => route.fulfill({ status: expired ? 401 : 200, json: expired ? { code: "UNAUTHORIZED" } : {
     business: { id: 10, name: "Barber Studio", onboarding_status: "READY", slug: "barber-studio" },
@@ -868,6 +886,8 @@ test.describe("TURN-71 y TURN-72", () => {
       await expect(page.getByText("Turno creado", { exact: true })).toBeVisible();
       await expect(list(page).getByText("Cliente del alta")).toBeVisible();
       await expect(page).not.toHaveURL(/status=COMPLETED/);
+      await expectSavedCard(page, 999);
+      await expectCardUncovered(page, 999);
       expect(posts).toBe(mode === "quick" ? 2 : 1);
       await expectAdminViewport(page);
     });
@@ -986,18 +1006,311 @@ test.describe("TURN-71 y TURN-72", () => {
     await expect(list(page).getByRole("link", { name: /09:15 – 09:30 · Ana Pérez · Barba premium/ })).toBeVisible();
     if (info.project.name === "desktop") {
       await expect(list(page).getByTestId("agenda-time-axis")).toHaveAttribute("data-slot-interval", "30");
-      const ticks = list(page).getByTestId("agenda-time-tick");
-      const start = ticks.filter({ hasText: "09:00" });
-      const y = (await start.boundingBox())!.y;
-      const half = ((await ticks.filter({ hasText: "09:30" }).boundingBox())!.y - y) / 2;
-      const slot = list(page).getByTestId("agenda-positioned-appointment").filter({ hasText: "Ana Pérez" });
-      const box = (await slot.boundingBox())!;
-      expect(box.y).toBeCloseTo(y + half, 0);
-      expect(box.height).toBeCloseTo(half, 0);
+      // Measure the slot and ticks in one frame, even during the scroll to the new booking.
+      const geometry = await list(page).evaluate(board => {
+        const top = (minute: number) => board.querySelector(`[data-minute="${minute}"]`)!.getBoundingClientRect().top;
+        const slot = board.querySelector('[data-appointment-id="3"]')!.closest('[data-testid="agenda-positioned-appointment"]')!;
+        const box = slot.getBoundingClientRect();
+        return { offset: box.top - top(540), height: box.height, half: (top(570) - top(540)) / 2 };
+      });
+      expect(geometry.offset).toBeCloseTo(geometry.half, 0);
+      expect(geometry.height).toBeCloseTo(geometry.half, 0);
     } else {
       await expect(list(page).getByRole("heading", { name: "09:15" })).toBeVisible();
     }
     await page.screenshot({ path: info.outputPath("turn-133-agenda.png") });
   });
 
+});
+
+test.describe("TURN-74 · edición administrativa", () => {
+  const day = "2026-10-22";
+  const at = (time: string, date = day) => `${date}T${time}:00-03:00`;
+  const original = {
+    ...appointments[0], starts_at: at("09:00"), ends_at: at("09:30"), duration_minutes: 30,
+    customer_notes: "Nota original", internal_notes: "Nota interna",
+    service_offering: { ...appointments[0].service_offering, status: "ACTIVE", name: "Corte" },
+  };
+  const endpoint = "**/api/v1/appointments/1";
+  const edit = (page: Page) => page.getByRole("dialog", { name: "Editar turno" });
+  const save = (page: Page) => edit(page).getByRole("button", { name: "Guardar cambios" });
+  async function open(page: Page) {
+    await page.goto(`/agenda?date=${day}&staff=1&status=PENDING&appointment=1`);
+    await page.getByRole("button", { name: "Editar turno" }).click();
+    await expect(edit(page)).toBeVisible();
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.route(endpoint, route => route.fulfill({ json: original }));
+    await page.route("**/api/v1/appointments?*", route => route.fulfill({ json: {
+      data: [original], page: { number: 0, size: 100, total_elements: 1, total_pages: 1 },
+    } }));
+    await page.route("**/customers?*", route => route.fulfill({ json: {
+      data: [{ id: 2, name: "Ana Pérez", status: "ACTIVE" }],
+      page: { number: 0, size: 5, total_elements: 1, total_pages: 1 },
+    } }));
+    await page.route("**/staff-members/*/service-offerings", route => route.fulfill({ json: [
+      { id: 1, name: "Corte", status: "ACTIVE", duration_minutes: 30, price_cents: 5000 },
+      { id: 2, name: "Barba", status: "ACTIVE", duration_minutes: 15, price_cents: 2500 },
+    ] }));
+    await page.route("**/availability/slots?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      expect(params.get("exclude_appointment_id")).toBe("1");
+      const date = params.get("date")!;
+      const service = Number(params.get("service_offering_id"));
+      return route.fulfill({ json: {
+        date, timezone: "America/Argentina/Buenos_Aires", staff_member_id: Number(params.get("staff_member_id")),
+        service_offering_id: service,
+        slots: [["09:00", service === 1 ? "09:30" : "09:15"], ["09:15", service === 1 ? "09:45" : "09:30"]]
+          .map(([start, end]) => ({ starts_at: at(start, date), ends_at: at(end, date), available: true })),
+      } });
+    });
+  });
+
+  test("Seguir editando cierra solo la confirmación y conserva el borrador", async ({ page }) => {
+    const press = async (name: string) => {
+      const button = page.getByRole("button", { name, exact: true });
+      if (page.viewportSize()!.width < 768) await button.tap();
+      else await button.click();
+    };
+    await open(page);
+    const notes = edit(page).getByLabel("Notas internas");
+    await notes.fill("Conservar borrador");
+    for (const trigger of ["Cancelar", "Cerrar edición"]) {
+      await press(trigger);
+      await press("Seguir editando");
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(notes).toHaveValue("Conservar borrador");
+      await expect(save(page)).toBeEnabled();
+    }
+    await press("Cancelar");
+    await press("Descartar");
+    await expect(page.getByRole("dialog", { name: "Detalle del turno" })).toContainText("Nota interna");
+  });
+
+  for (const action of ["hora", "notas", "cliente"] as const) {
+    test(`mantiene el contexto al guardar cambios de ${action} con la agenda desplazada`, async ({ page }) => {
+      const moving = action === "hora";
+      if (moving) await page.emulateMedia({ reducedMotion: "reduce" });
+      // Put the appointment in the last column and below the fold in the mobile list.
+      const selected = { ...original, starts_at: at(moving ? "14:00" : "16:30"), ends_at: at(moving ? "14:30" : "17:00"),
+        staff_member: { ...original.staff_member, name: "Zoe" } };
+      const others = Array.from({ length: 12 }, (_, index) => ({
+        ...original, id: index + 2, staff_member_id: index + 2,
+        staff_member: { ...original.staff_member, id: index + 2, name: `Profesional ${index + 2}` },
+        customer: { ...original.customer, id: index + 2, name: `Otro ${index}` },
+        starts_at: at(`${9 + Math.floor(index / 2)}`.padStart(2, "0") + (index % 2 ? ":30" : ":00")),
+        ends_at: at(`${9 + Math.floor((index + 1) / 2)}`.padStart(2, "0") + (index % 2 ? ":00" : ":30")),
+      }));
+      let saved = false;
+      let release!: () => void;
+      const refresh = new Promise<void>(resolve => { release = resolve; });
+      await page.route(endpoint, route => {
+        if (route.request().method() === "GET") return route.fulfill({ json: selected });
+        const patch = route.request().postDataJSON();
+        saved = true;
+        Object.assign(selected, patch);
+        if (moving) selected.ends_at = at("16:45");
+        if (action === "cliente") selected.customer = { ...selected.customer, id: 2, name: "Ana Pérez" };
+        return route.fulfill({ json: { id: 1, staffMemberId: 1, startsAt: selected.starts_at.slice(0, 19), status: "PENDING" } });
+      });
+      await page.route("**/api/v1/appointments?*", async route => {
+        if (saved) await refresh;
+        return route.fulfill({ json: { data: [...others, selected],
+          page: { number: 0, size: 100, total_elements: 13, total_pages: 1 } } });
+      });
+      await page.route("**/availability/slots?*", route => route.fulfill({ json: {
+        date: day, timezone: "America/Argentina/Buenos_Aires", staff_member_id: 1, service_offering_id: 1,
+        slots: [{ starts_at: selected.starts_at, ends_at: selected.ends_at, available: true },
+          { starts_at: at("16:15"), ends_at: at("16:45"), available: true }],
+      } }));
+      await page.goto(`/agenda?date=${day}`);
+      const board = list(page);
+      const card = board.locator('[data-appointment-id="1"]');
+      const position = () => board.evaluate(el => ({ page: scrollY, top: el.scrollTop, left: el.scrollLeft }));
+      await card.evaluate(el => el.scrollIntoView({ block: "center", inline: "center" }));
+      const before = await position();
+      expect(before.page).toBeGreaterThan(0);
+      if (page.viewportSize()!.width >= 768) {
+        expect(before.top).toBeGreaterThan(120);
+        expect(before.left).toBeGreaterThan(0);
+      }
+      await card.click();
+      await page.getByRole("button", { name: "Editar turno" }).click();
+      if (moving) await edit(page).getByText("16:15 – 16:45", { exact: true }).click();
+      if (action === "notas") await edit(page).getByLabel("Notas internas").fill("Otra nota");
+      if (action === "cliente") {
+        await edit(page).getByRole("button", { name: "Cambiar cliente" }).click();
+        await edit(page).getByRole("searchbox").fill("Ana");
+        await edit(page).getByRole("button", { name: "Ana Pérez" }).click();
+      }
+      await save(page).click();
+      await expect(edit(page)).toHaveCount(0);
+      await expect(page.getByText("Turno actualizado", { exact: true })).toBeVisible();
+      await expect(board).toBeVisible();
+      if (moving) await board.evaluate(el => { el.scrollLeft = 0; });
+      release();
+      await expectSavedCard(page, 1);
+      if (moving) {
+        await expect(card).toContainText("16:15");
+        await expectCardUncovered(page, 1);
+        await expect.poll(() => card.evaluate(el => el.getAnimations().length)).toBe(0);
+        await board.evaluate(el => { el.scrollTop = 0; window.scrollTo(0, 0); });
+        await page.clock.fastForward(65_000);
+        await expect.poll(position).toMatchObject({ page: 0, top: 0 });
+      } else {
+        if (action === "cliente") await expect(card).toContainText("Ana Pérez");
+        expect(await position()).toEqual(before);
+        await expectCardUncovered(page, 1);
+        await expect(page.getByTestId("floating-alert")).toBeInViewport();
+        await page.getByRole("button", { name: "Cerrar aviso" }).click();
+        expect(await position()).toEqual(before);
+      }
+    });
+  }
+
+  test("precarga, compara, confirma el descarte y permite borrar una sola nota", async ({ page }, info) => {
+    let writes = 0;
+    await page.route(endpoint, async route => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      writes++;
+      expect(route.request().postDataJSON()).toEqual({ internal_notes: null });
+      return route.fulfill({ json: { id: 1, staffMemberId: 1, startsAt: original.starts_at, status: "PENDING" } });
+    });
+    await open(page);
+    const dialog = edit(page);
+    await expect(dialog.getByRole("radio", { name: "09:00 – 09:30" })).toBeChecked();
+    await expect(dialog.getByText("Cliente 1", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Cliente rápido")).toHaveCount(0);
+    await expect(dialog.getByText("Estado inicial")).toHaveCount(0);
+    await expect(save(page)).toBeDisabled();
+    await expectAdminViewport(page);
+    await page.screenshot({ path: info.outputPath("editar-turno.png") });
+    await expect(page).toHaveTitle(/Turnero/);
+    expect((await new AxeBuilder({ page }).withTags(["wcag2a","wcag2aa"]).analyze()).violations).toEqual([]);
+    const notes = dialog.getByLabel("Notas internas");
+    await expect(notes).toHaveValue("Nota interna");
+    await notes.fill("Cambio");
+    await expect(save(page)).toBeEnabled();
+    await notes.fill("Nota interna");
+    await expect(save(page)).toBeDisabled();
+    await notes.clear();
+    await dialog.getByRole("button", { name: "Cancelar" }).click();
+    await page.getByRole("button", { name: "Seguir editando" }).click();
+    await expect(notes).toHaveValue("");
+    await save(page).click();
+    await expectAdminNotice(page);
+    await expect(page.getByText("Turno actualizado")).toBeVisible();
+    await expect(page).toHaveURL(/date=2026-10-22&staff=1&status=PENDING$/);
+    expect(writes).toBe(1);
+  });
+
+  test("reprograma con nuevo cliente y profesional, conserva el borrador ante 409 y refresca agenda y detalle", async ({ page }) => {
+    let writes = 0;
+    let availableReads = 0;
+    const nextDay = "2026-10-23";
+    const updated = { ...original, staff_member_id: 2, service_offering_id: 2, customer_id: 2,
+      customer: { ...original.customer, id: 2, name: "Ana Pérez" },
+      staff_member: { ...original.staff_member, id: 2, name: "Profesional 2" },
+      service_offering: { ...original.service_offering, id: 2, name: "Barba" },
+      starts_at: at("09:15", nextDay), ends_at: at("09:30", nextDay), duration_minutes: 15, internal_notes: "Nueva nota" };
+    await page.route("**/availability/slots?*", route => {
+      if (route.request().url().includes(nextDay)) availableReads++;
+      return route.fallback();
+    });
+    await page.route("**/api/v1/appointments?*", route => route.fulfill({ json: {
+      data: [writes === 2 ? updated : original], page: { number: 0, size: 100, total_elements: 1, total_pages: 1 },
+    } }));
+    // A detail refetch can start as soon as PATCH succeeds, before the drawer closes.
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route(endpoint, async route => {
+      if (route.request().method() !== "PATCH") {
+        if (writes < 2) return route.fulfill({ json: original });
+        await pending;
+        return route.fulfill({ json: updated });
+      }
+      writes++;
+      if (writes === 1) return route.fulfill({ status: 409, json: { code: "SLOT_UNAVAILABLE" } });
+      expect(route.request().postDataJSON()).toEqual({ customer_id: 2, staff_member_id: 2, service_offering_id: 2,
+        starts_at: updated.starts_at, internal_notes: "Nueva nota" });
+      return route.fulfill({ json: { id: 1, staffMemberId: 2, startsAt: updated.starts_at.slice(0, 19), status: "PENDING" } });
+    });
+    await open(page);
+    const dialog = edit(page);
+    await dialog.getByRole("button", { name: "Cambiar cliente" }).click();
+    await dialog.getByRole("searchbox").fill("Ana");
+    await dialog.getByRole("button", { name: "Ana Pérez" }).click();
+    await dialog.getByLabel("Notas internas").fill("Nueva nota");
+    await dialog.getByRole("combobox", { name: "Profesional", exact: true }).selectOption("2");
+    await expect(save(page)).toBeDisabled();
+    await dialog.getByRole("combobox", { name: "Servicio", exact: true }).selectOption("2");
+    await dialog.getByLabel("Fecha del turno").fill(nextDay);
+    await expect(save(page)).toBeDisabled();
+    await dialog.getByText("09:00 – 09:15", { exact: true }).click();
+    await save(page).click();
+    await expect(dialog.getByText(/Ese horario ya no está disponible/)).toBeFocused();
+    await expect(dialog.getByLabel("Notas internas")).toHaveValue("Nueva nota");
+    await expect(save(page)).toBeDisabled();
+    expect(availableReads).toBeGreaterThanOrEqual(2);
+    await dialog.getByText("09:15 – 09:30", { exact: true }).click();
+    try {
+      await save(page).click();
+      await expect(page).toHaveURL(/date=2026-10-23&status=PENDING$/);
+      await expectSavedCard(page, 1);
+      await expectCardUncovered(page, 1);
+      const link = list(page).getByRole("link", { name: /Ana Pérez.*Barba/ });
+      await expect(link).toBeVisible();
+      await link.click();
+      const detail = page.getByRole("dialog", { name: "Detalle del turno" });
+      await expect(detail.getByRole("status", { name: "Cargando detalle" })).toBeVisible();
+      await expect(detail).not.toContainText("Cliente 1");
+      await expect(detail.getByRole("button", { name: "Editar turno" })).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.getByRole("dialog").getByText("Nueva nota")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Editar turno" })).toBeEnabled();
+    expect(writes).toBe(2);
+  });
+
+  test("mantiene las notas ante error de red, validación y asignación inválida y cierra ante 404", async ({ page }) => {
+    let writes = 0;
+    await page.route(endpoint, route => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      writes++;
+      if (writes === 1) return route.abort();
+      if (writes === 2) return route.fulfill({ status: 400, json: { details: [{ field: "startsAt" }] } });
+      if (writes === 3) return route.fulfill({ status: 409, json: { code: "STAFF_SERVICE_MISMATCH" } });
+      return route.fulfill({ status: 404, json: { code: "NOT_FOUND" } });
+    });
+    await open(page);
+    const dialog = edit(page);
+    await dialog.getByLabel("Notas internas").fill("Mi nota");
+    await dialog.getByText("09:15 – 09:45", { exact: true }).click();
+    await save(page).click();
+    await expect(dialog.getByText(/No pudimos confirmar los cambios/)).toBeVisible();
+    await save(page).click();
+    await expect(dialog.getByText("Revisá este dato.")).toBeVisible();
+    await save(page).click();
+    await expect(dialog.getByText(/Revisá el servicio asignado/)).toBeVisible();
+    await expect(dialog.getByLabel("Notas internas")).toHaveValue("Mi nota");
+    await expect(save(page)).toBeDisabled();
+    await dialog.getByLabel("Servicio").selectOption("2");
+    await dialog.getByText("09:15 – 09:30", { exact: true }).click();
+    await save(page).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText(/El turno o uno de sus datos ya no está disponible/)).toBeVisible();
+  });
+
+  test("los turnos cerrados conservan el historial y permiten editar notas", async ({ page }) => {
+    await page.route(endpoint, route => route.fulfill({ json: { ...original, status: "COMPLETED" } }));
+    await open(page);
+    await expect(edit(page).getByLabel("Fecha del turno")).toHaveCount(0);
+    await expect(edit(page).getByText("Cambiar cliente")).toHaveCount(0);
+    await edit(page).getByLabel("Notas internas").fill("Corrección");
+    await edit(page).getByRole("button", { name: "Cancelar" }).click();
+    await page.getByRole("button", { name: "Descartar", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "Detalle del turno" })).toBeVisible();
+  });
 });

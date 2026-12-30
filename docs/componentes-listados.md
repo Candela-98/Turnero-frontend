@@ -183,3 +183,9 @@ En tarjetas desktop, el cliente ocupa una sola línea con puntos suspensivos par
 ### TURN-73 — Detalle real de turno (2026-11-12)
 
 Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fecha y filtros y abren un drawer desktop/pantalla completa mobile con `ResponsiveDialog` opt-in. La consulta por ID usa BFF, señal de cancelación y clave aislada `appointment-detail` por negocio e ID; no consulta entidades relacionadas por separado ni reutiliza datos de lista como detalle fresco. Se muestran datos enriquecidos, estados históricos, duración/precio del turno, origen y notas. No incluye acciones de escritura. Soporta recarga, Atrás/Adelante, cierre por Escape y restauración de foco a la tarjeta visible. ID inválido y 404 se muestran como inexistente, 403 conserva sesión y errores recuperables ofrecen reintento.
+
+### Agenda después de guardar (TURN-74)
+
+`AgendaPage` conserva los resultados mientras actualiza el mismo día. Al recibir los datos de destino, `showSavedCard` ubica la tarjeta visible por ID entre la grilla y la lista, devuelve el foco al enlace y resalta el turno. La navegación manual descarta el posicionamiento pendiente.
+
+Montar la confirmación de descarte dentro de `ResponsiveDialog` para que el toque sobre «Seguir editando» pertenezca al panel. El portal de Radix conserva la superposición visual. Al guardar, retirar de la caché únicamente el detalle del turno editado. El resumen de la respuesta no contiene el detalle enriquecido.

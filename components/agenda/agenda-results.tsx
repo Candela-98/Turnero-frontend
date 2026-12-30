@@ -11,6 +11,30 @@ import { statusLabels, type Appointment } from "@/lib/appointments/api";
 import { businessDate, clockTime, relativeDayLabel } from "@/lib/appointments/dates";
 import { buildTimeline, groupAppointmentsByStart, MINUTE_HEIGHT, professionalCondition } from "@/lib/appointments/timeline";
 
+// The desktop board and the mobile list both render the same appointment.
+export function showSavedCard(section: HTMLElement, id: number, reveal: boolean) {
+  const card = Array.from(section.querySelectorAll<HTMLElement>(`[data-appointment-id="${id}"]`))
+    .find(element => element.getClientRects().length);
+  if (!card) return;
+
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reveal) {
+    // Account for the sticky time axis and header only during this scroll.
+    // Permanent scroll padding also shifts the board on ordinary keyboard focus.
+    if (window.matchMedia("(min-width: 768px)").matches) card.style.scrollMargin = "4rem 0 0 5rem";
+    card.scrollIntoView({ block: "center", inline: "center", behavior: reduced ? "instant" : "smooth" });
+    card.style.removeProperty("scroll-margin");
+  }
+  card.closest("a")?.focus({ preventScroll: true });
+  const ring = "inset 0 0 0 2px color-mix(in srgb, var(--primary) 48%, transparent), var(--shadow-soft)";
+  card.animate([
+    { boxShadow: ring },
+    { boxShadow: ring, offset: reduced ? 1 : 0.8 },
+    { boxShadow: "inset 0 0 0 2px transparent, var(--shadow-soft)" },
+  ], { id: "saved-appointment", duration: 2000 });
+  return card;
+}
+
 export function AgendaAppointmentCard({ appointment: a, timezone, compact = false, onOpen }: { appointment: Appointment; timezone: string; compact?: boolean; onOpen?: (id:number)=>void }) {
   const params = useSearchParams();
   const detailParams = new URLSearchParams(params.toString()); detailParams.set("appointment", String(a.id));
@@ -62,7 +86,7 @@ export function AgendaResults({ appointments, timezone, date, now, slotIntervalM
   const mobileMarkerIndex = timeline.current === null ? -1 : mobileGroups.findIndex(group => Date.parse(group.startsAt) >= now!);
   const bandStyle = (band: { start: number; end: number }) => ({ top: (band.start - timeline.start) * MINUTE_HEIGHT, height: (band.end - band.start) * MINUTE_HEIGHT + (band.end === timeline.end ? axisLabelHeight : 0) });
   return <>
-    <div className="hidden min-w-0 max-w-full overflow-auto overscroll-contain rounded-xl border border-outline-variant bg-surface-container-lowest focus-visible:outline-focus-ring md:block" style={{ maxHeight: "min(72vh, 900px)" }}
+    <div className="hidden min-w-0 max-w-full overflow-auto overscroll-contain [overflow-anchor:none] rounded-xl border border-outline-variant bg-surface-container-lowest focus-visible:outline-focus-ring md:block" style={{ maxHeight: "min(72vh, 900px)" }}
       ref={boardRef} tabIndex={0} role="region" aria-label={`Agenda por profesional, escala de ${slotIntervalMinutes} minutos`} data-testid="desktop-agenda-board">
       <div style={{ minWidth }}>
         <div className="sticky top-0 z-20 grid border-b border-outline-variant bg-surface" style={{ gridTemplateColumns: columns }} data-testid="agenda-professional-headers">
@@ -87,7 +111,8 @@ export function AgendaResults({ appointments, timezone, date, now, slotIntervalM
               <span>{businessHours.isClosed ? "Negocio cerrado" : "Fuera del horario del negocio"}</span>
             </div>)}
             {timeline.ticks.map(tick => <div key={tick.minute} aria-hidden="true" className="absolute inset-x-0 border-t border-outline-variant" style={{ top: (tick.minute - timeline.start) * MINUTE_HEIGHT }} />)}
-            {p.items.map(item => <div key={item.appointment.id} className="absolute px-1.5 pb-1.5" data-testid="agenda-positioned-appointment"
+            {/* A rescheduled slot needs fresh layout coordinates before scrollIntoView runs. */}
+            {p.items.map(item => <div key={`${item.appointment.id}:${item.start}`} className="absolute px-1.5 pb-1.5" data-testid="agenda-positioned-appointment"
               style={{ top: (item.start - timeline.start) * MINUTE_HEIGHT, height: (item.end - item.start) * MINUTE_HEIGHT, left: `${100 * item.lane / item.lanes}%`, width: `${100 / item.lanes}%` }}>
               <AgendaAppointmentCard appointment={item.appointment} timezone={timezone} compact onOpen={onOpen} />
             </div>)}

@@ -135,7 +135,7 @@ export function AppointmentAvailability({ date: initialDate, staffMemberId, serv
                 return (
                   <label key={slot.startsAt} className="block cursor-pointer">
                     <input type="radio" name={slotGroupName} className="peer sr-only"
-                      checked={selectedStart === slot.startsAt} onChange={() => onSelect(selection, slot)} />
+                      checked={Date.parse(selectedStart) === Date.parse(slot.startsAt)} onChange={() => onSelect(selection, slot)} />
                     <span className="flex min-h-11 items-center justify-center rounded-lg border border-outline-variant bg-surface-container-lowest px-2 text-center text-sm font-medium peer-checked:border-primary peer-checked:bg-primary-fixed peer-checked:text-primary peer-focus-visible:outline-focus-ring">
                       {start} – {end}{nextDay ? " (+1 día)" : ""}
                     </span>

@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, Scissors, UserRound, UserRoundCheck } from "lucide-react";
+import { CalendarDays, Pencil, Scissors, UserRound, UserRoundCheck } from "lucide-react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { Badge, Button, InlineAlert, ResponsiveDialog, Skeleton } from "@/components/ui";
@@ -13,14 +13,20 @@ import { appointmentKeys } from "@/lib/appointments/queries";
 import { professionalCondition } from "@/lib/appointments/timeline";
 import { formatPriceCents } from "@/lib/format/money";
 
+import { AppointmentForm } from "./appointment-form";
+import type { AppointmentSaveKind, SavedAppointment } from "@/lib/appointments/update";
+
 type AppointmentDetailProps = {
+  onSaved: (saved: SavedAppointment, kind: AppointmentSaveKind) => void;
+  onMissing: () => void;
   rawId: string | null;
   timezone?: string;
   onClose: () => void;
   onRestoreFocus: () => void;
 };
 
-export function AppointmentDetail({ rawId, timezone, onClose, onRestoreFocus }: AppointmentDetailProps) {
+export function AppointmentDetail({ rawId, timezone, onClose, onRestoreFocus, onSaved, onMissing }: AppointmentDetailProps) {
+  const [editing, setEditing] = useState<Appointment>();
   const { business, refreshUser } = useAuth();
   const id = rawId && /^[1-9]\d*$/.test(rawId) && Number.isSafeInteger(Number(rawId)) ? Number(rawId) : null;
   const query = useQuery({
@@ -34,6 +40,17 @@ export function AppointmentDetail({ rawId, timezone, onClose, onRestoreFocus }: 
   useEffect(() => {
     if (query.error instanceof ApiError && query.error.status === 401) void refreshUser();
   }, [query.error, refreshUser]);
+
+  if (editing && timezone) {
+    return <AppointmentForm
+      open
+      date={businessDate(timezone, new Date(editing.startsAt))}
+      staffMemberId={editing.staffMemberId}
+      edit={{ original: editing, timezone, onMissing }}
+      setOpen={() => setEditing(undefined)}
+      onSaved={onSaved}
+    />;
+  }
 
   let content;
   if (!id) {
@@ -63,11 +80,16 @@ export function AppointmentDetail({ rawId, timezone, onClose, onRestoreFocus }: 
       open={rawId !== null}
       onOpenChange={open => { if (!open) onClose(); }}
       variant="drawer"
+      footer={query.isSuccess && timezone ? (
+        <Button className="ml-auto" onClick={() => setEditing(query.data)}>
+          <Pencil aria-hidden="true" />Editar turno
+        </Button>
+      ) : undefined}
       title="Detalle del turno"
       closeLabel="Cerrar detalle"
       onCloseAutoFocus={event => {
         event.preventDefault();
-        onRestoreFocus();
+        if (!document.querySelector('[role="dialog"]')) onRestoreFocus();
       }}
     >
       {content}

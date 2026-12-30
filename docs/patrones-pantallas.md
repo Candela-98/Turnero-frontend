@@ -124,4 +124,10 @@ En tarjetas desktop, el cliente ocupa una sola línea con puntos suspensivos par
 
 ### TURN-73 — Detalle real de turno (2026-11-12)
 
-Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fecha y filtros y abren un drawer desktop/pantalla completa mobile con `ResponsiveDialog` opt-in. La consulta por ID usa BFF, señal de cancelación y clave aislada `appointment-detail` por negocio e ID; no consulta entidades relacionadas por separado ni reutiliza datos de lista como detalle fresco. Se muestran datos enriquecidos, estados históricos, duración/precio del turno, origen y notas. No incluye acciones de escritura. Soporta recarga, Atrás/Adelante, cierre por Escape y restauración de foco a la tarjeta visible. ID inválido y 404 se muestran como inexistente, 403 conserva sesión y errores recuperables ofrecen reintento.
+Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fecha y filtros y abren un drawer desktop/pantalla completa mobile con `ResponsiveDialog` opt-in. La consulta por ID usa BFF, señal de cancelación y clave aislada `appointment-detail` por negocio e ID; no consulta entidades relacionadas por separado ni reutiliza datos de lista como detalle fresco. Se muestran datos enriquecidos, estados históricos, duración/precio del turno, origen y notas. Desde TURN-74, Editar turno abre el formulario compartido con el alta y Cancelar vuelve al detalle. Soporta recarga, Atrás/Adelante, cierre por Escape y restauración de foco a la tarjeta visible. ID inválido y 404 se muestran como inexistente, 403 conserva sesión y errores recuperables ofrecen reintento.
+
+### Agenda después de guardar (TURN-74)
+
+Al crear o reprogramar, esperar la fecha y los filtros de destino y la respuesta completa del día. Ubicar una sola vez el enlace visible del turno por ID, darle foco y resaltar la tarjeta durante dos segundos sin cambiar el color del estado. Respetar la preferencia de movimiento reducido. Editar solo notas o cliente conserva la posición de lectura. El reloj y los refrescos posteriores respetan el desplazamiento manual.
+
+Al reabrir el turno editado, mostrar el estado de carga hasta recibir el detalle actualizado. Habilitar «Editar turno» con los datos completos. Al elegir «Seguir editando», cerrar solo la confirmación y mantener el borrador.
