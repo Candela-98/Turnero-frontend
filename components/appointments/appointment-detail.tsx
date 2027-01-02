@@ -2,17 +2,18 @@
 
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { CalendarDays, Pencil, Scissors, UserRound, UserRoundCheck } from "lucide-react";
+import { CalendarDays, Scissors, UserRound, UserRoundCheck } from "lucide-react";
 
 import { useAuth } from "@/components/auth/auth-provider";
-import { Badge, Button, InlineAlert, ResponsiveDialog, Skeleton } from "@/components/ui";
+import { Badge, Button, FloatingAlert, InlineAlert, ResponsiveDialog, Skeleton } from "@/components/ui";
 import { ApiError } from "@/lib/api/client";
-import { getAppointment, statusLabels, type Appointment } from "@/lib/appointments/api";
+import { getAppointment, statusLabels, type AgendaFilters, type Appointment } from "@/lib/appointments/api";
 import { businessDate, clockTime, readableDate } from "@/lib/appointments/dates";
 import { appointmentKeys } from "@/lib/appointments/queries";
 import { professionalCondition } from "@/lib/appointments/timeline";
 import { formatPriceCents } from "@/lib/format/money";
 
+import { AppointmentActions, useAppointmentTransition } from "./appointment-actions";
 import { AppointmentForm } from "./appointment-form";
 import type { AppointmentSaveKind, SavedAppointment } from "@/lib/appointments/update";
 
@@ -20,13 +21,17 @@ type AppointmentDetailProps = {
   onSaved: (saved: SavedAppointment, kind: AppointmentSaveKind) => void;
   onMissing: () => void;
   rawId: string | null;
+  mobile: boolean;
+  statusFilter: AgendaFilters["status"];
   timezone?: string;
   onClose: () => void;
   onRestoreFocus: () => void;
 };
 
-export function AppointmentDetail({ rawId, timezone, onClose, onRestoreFocus, onSaved, onMissing }: AppointmentDetailProps) {
+export function AppointmentDetail({ rawId, timezone, mobile, statusFilter, onClose, onRestoreFocus, onSaved, onMissing }: AppointmentDetailProps) {
   const [editing, setEditing] = useState<Appointment>();
+  const transition = useAppointmentTransition(onMissing, statusFilter);
+  const { notice } = transition;
   const { business, refreshUser } = useAuth();
   const id = rawId && /^[1-9]\d*$/.test(rawId) && Number.isSafeInteger(Number(rawId)) ? Number(rawId) : null;
   const query = useQuery({
@@ -55,6 +60,8 @@ export function AppointmentDetail({ rawId, timezone, onClose, onRestoreFocus, on
   let content;
   if (!id) {
     content = <InlineAlert tone="error">Turno no encontrado.</InlineAlert>;
+  } else if (query.fetchStatus === "paused") {
+    content = <InlineAlert tone="pending">Sin conexión. Actualizaremos el turno cuando vuelvas a estar en línea.</InlineAlert>;
   } else if (query.isPending) {
     content = (
       <div role="status" aria-label="Cargando detalle" className="space-y-5 motion-reduce:[&>*]:animate-none">
@@ -80,10 +87,18 @@ export function AppointmentDetail({ rawId, timezone, onClose, onRestoreFocus, on
       open={rawId !== null}
       onOpenChange={open => { if (!open) onClose(); }}
       variant="drawer"
-      footer={query.isSuccess && timezone ? (
-        <Button className="ml-auto" onClick={() => setEditing(query.data)}>
-          <Pencil aria-hidden="true" />Editar turno
-        </Button>
+      closeDisabled={Boolean(transition.pending)}
+      footer={notice || (query.isSuccess && timezone) ? (
+        <div className="min-w-0 flex-1 space-y-3">
+          {notice && (
+            <FloatingAlert placement="dialog" title={notice.title} tone={notice.error ? "error" : "positive"}
+              onDismiss={transition.dismiss} dismissLabel="Cerrar aviso">{notice.description}</FloatingAlert>
+          )}
+          {query.isSuccess && timezone && (
+            <AppointmentActions key={query.data.status} appointment={query.data} timezone={timezone}
+              mobile={mobile} refreshing={query.fetchStatus !== "idle"} transition={transition} onEdit={() => setEditing(query.data)} />
+          )}
+        </div>
       ) : undefined}
       title="Detalle del turno"
       closeLabel="Cerrar detalle"

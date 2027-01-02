@@ -399,6 +399,32 @@ it("forwards combined archive and booking filters through the real BFF", async (
   });
  });
 
+describe("appointment status BFF", () => {
+  it.each(["confirm", "cancel", "complete", "no-show"])("forwards POST %s and rejects PATCH", async action => {
+    vi.stubEnv("TURNERO_API_BASE_URL", "http://localhost:8080");
+    const path = ["api", "v1", "appointments", "42", action];
+    const url = "http://localhost:3000/api/backend/" + path.join("/");
+    const body = action === "cancel" ? JSON.stringify({ cancellation_reason: "A pedido del cliente" }) : undefined;
+    const conflict = { code: "INVALID_STATE_TRANSITION" };
+    const fetch = vi.fn().mockResolvedValue(Response.json(conflict, { status: 409 }));
+    global.fetch = fetch;
+    const rejected = await PATCH(new Request(url, { method: "PATCH" }), routeContext(path));
+    expect(rejected.status).toBe(405);
+    const response = await POST(new Request(url, {
+      method: "POST", body, headers: { cookie: "turnero_session=opaque", "content-type": "application/json" },
+    }), routeContext(path));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual(conflict);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const [target, options] = fetch.mock.calls[0];
+    expect(target.pathname).toBe("/" + path.join("/"));
+    expect(options.method).toBe("POST");
+    expect(options.headers.get("cookie")).toBe("turnero_session=opaque");
+    if (body) expect(new TextDecoder().decode(options.body)).toBe(body);
+    else expect(options.body).toBeUndefined();
+  });
+});
+
 describe("appointment detail BFF read", () => {
  it("cancels the detail upstream request when the client aborts", async () => {
   vi.stubEnv("TURNERO_API_BASE_URL", "http://localhost:8080");const controller=new AbortController();

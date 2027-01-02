@@ -105,3 +105,9 @@ Las tarjetas de agenda son enlaces accesibles a `?appointment=ID`, preservan fec
 Al crear o reprogramar, revelar el turno en la lista cronológica y dejar espacio al final para que el aviso flotante y la navegación no tapen la tarjeta. Editar solo notas o cliente conserva la posición. El resaltado dura dos segundos y se evita el desplazamiento animado si el usuario prefiere movimiento reducido.
 
 En Agenda, si el aviso de éxito tapa la tarjeta editada, ubicarlo 12 px por encima de ella mientras esté visible. Mantener la posición de lectura al guardar y al cerrar el aviso. Probar «Seguir editando» con un toque tanto desde Cancelar como desde la X.
+
+### Acciones del turno (TURN-75)
+
+En el pie del detalle, dejar la acción principal a lo ancho y «Más acciones» a la derecha con un área táctil de 44 × 44 px. El menú incluye la edición y las demás transiciones disponibles. Para turnos cerrados mostrar solo «Editar notas». El aviso se ubica arriba de la fila de botones dentro del panel.
+
+Al escribir el motivo de cancelación, `ConfirmActionDialog` usa `fitVisualViewport` para ajustar la posición y el alto al espacio que deja libre el teclado. Verificar que «Volver» y «Cancelar turno» queden accesibles con el teclado abierto.

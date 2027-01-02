@@ -639,3 +639,11 @@ Desde el detalle, el formulario de alta precarga cliente existente, fecha, profe
 En el seguimiento de QA de TURN-74 se corrigió la pérdida de posición después de guardar. Alta y reprogramación llevan al turno guardado en la grilla o la lista. Las ediciones de notas o cliente conservan la posición. Se agregaron regresiones de Playwright para ambas vistas.
 
 La segunda revisión de TURN-74 cubre la confirmación táctil, la visibilidad del último turno frente al aviso de éxito y la reapertura del detalle con respuesta demorada. El desplazamiento de escritorio también se prueba con el turno en la última columna.
+
+### TURN-75 — Estados de turnos
+
+El detalle permite confirmar o cancelar un turno pendiente y completar, cancelar o marcar ausente uno confirmado. Las acciones de cierre piden confirmación y el motivo de cancelación es opcional. Un turno cerrado permite editar únicamente las notas. La agenda conserva fecha, filtros y posición de lectura y avisa cuando el cambio deja el turno fuera del filtro.
+
+La integración usa el contrato de TURN-134, incorporado en [Turnero-api #99](https://github.com/Candela-98/Turnero-api/pull/99). En Brave con PostgreSQL aislado se verificaron las cinco transiciones, la persistencia del motivo, la liberación del horario en el alta, el conflicto entre dos sesiones de edición y la regresión de edición y reprogramación. La suite de Agenda cubre escritorio y dos tamaños móviles.
+
+Las pruebas también cubren la pérdida de conexión después de enviar el cambio, una respuesta tardía al navegar hacia otro turno y la recuperación del detalle si falla su lectura. En estos casos se vuelve a consultar el turno sin repetir la escritura.
