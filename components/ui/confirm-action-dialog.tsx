@@ -26,7 +26,7 @@ export function ConfirmActionDialog({ open, onOpenChange, onConfirm, title, desc
       <AlertDialog.Overlay className="fixed inset-0 z-[60] bg-on-surface/40" />
       <AlertDialog.Content onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={event => { if (pending) event.preventDefault(); }} className="fixed left-1/2 top-1/2 z-[60] max-h-[calc(100dvh-2rem)] w-[calc(100%_-_2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-outline-variant bg-surface-container-lowest p-5 text-on-surface shadow-panel">
         <AlertDialog.Title className="break-words text-xl font-semibold">{title}</AlertDialog.Title>
-        <AlertDialog.Description className="mt-2 text-sm text-on-surface-variant">{description}</AlertDialog.Description>
+        <AlertDialog.Description className="mt-2 text-sm text-on-surface-variant [overflow-wrap:anywhere]">{description}</AlertDialog.Description>
         {children ? <div className="mt-4">{children}</div> : null}
         <div className="mt-5 flex flex-wrap justify-end gap-2">
           <AlertDialog.Cancel asChild><Button disabled={pending} variant="outline">{cancelLabel}</Button></AlertDialog.Cancel>

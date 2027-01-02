@@ -1034,9 +1034,15 @@ test.describe("TURN-74 · edición administrativa", () => {
   const endpoint = "**/api/v1/appointments/1";
   const edit = (page: Page) => page.getByRole("dialog", { name: "Editar turno" });
   const save = (page: Page) => edit(page).getByRole("button", { name: "Guardar cambios" });
-  async function open(page: Page) {
+  async function editAction(page: Page) {
+    if (page.viewportSize()!.width >= 768) return page.getByRole("button", { name: "Editar turno", exact: true });
+    await page.getByRole("dialog", { name: "Detalle del turno" }).getByRole("button", { name: "Más acciones" }).click();
+    return page.getByRole("menuitem", { name: "Editar turno", exact: true });
+  }
+  async function open(page: Page, notesOnly = false) {
     await page.goto(`/agenda?date=${day}&staff=1&status=PENDING&appointment=1`);
-    await page.getByRole("button", { name: "Editar turno" }).click();
+    const trigger = notesOnly ? page.getByRole("button", { name: "Editar notas" }) : await editAction(page);
+    await trigger.click();
     await expect(edit(page)).toBeVisible();
   }
 
@@ -1136,7 +1142,7 @@ test.describe("TURN-74 · edición administrativa", () => {
         expect(before.left).toBeGreaterThan(0);
       }
       await card.click();
-      await page.getByRole("button", { name: "Editar turno" }).click();
+      await (await editAction(page)).click();
       if (moving) await edit(page).getByText("16:15 – 16:45", { exact: true }).click();
       if (action === "notas") await edit(page).getByLabel("Notas internas").fill("Otra nota");
       if (action === "cliente") {
@@ -1265,12 +1271,12 @@ test.describe("TURN-74 · edición administrativa", () => {
       const detail = page.getByRole("dialog", { name: "Detalle del turno" });
       await expect(detail.getByRole("status", { name: "Cargando detalle" })).toBeVisible();
       await expect(detail).not.toContainText("Cliente 1");
-      await expect(detail.getByRole("button", { name: "Editar turno" })).toHaveCount(0);
+      await expect(detail.getByRole("button", { name: /Editar turno|Editar notas|Más acciones|Confirmar turno|Completar turno/ })).toHaveCount(0);
     } finally {
       release();
     }
     await expect(page.getByRole("dialog").getByText("Nueva nota")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Editar turno" })).toBeEnabled();
+    await expect(await editAction(page)).toBeEnabled();
     expect(writes).toBe(2);
   });
 
@@ -1305,7 +1311,7 @@ test.describe("TURN-74 · edición administrativa", () => {
 
   test("los turnos cerrados conservan el historial y permiten editar notas", async ({ page }) => {
     await page.route(endpoint, route => route.fulfill({ json: { ...original, status: "COMPLETED" } }));
-    await open(page);
+    await open(page, true);
     await expect(edit(page).getByLabel("Fecha del turno")).toHaveCount(0);
     await expect(edit(page).getByText("Cambiar cliente")).toHaveCount(0);
     await edit(page).getByLabel("Notas internas").fill("Corrección");
@@ -1313,4 +1319,293 @@ test.describe("TURN-74 · edición administrativa", () => {
     await page.getByRole("button", { name: "Descartar", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Detalle del turno" })).toBeVisible();
   });
+});
+
+test.describe("TURN-75 · cambios de estado desde el detalle", () => {
+  const endpoint = "**/api/backend/api/v1/appointments/1";
+  const day = "2026-10-22";
+  const at = (time: string) => `${day}T${time}:00-03:00`;
+  const detail = (page: Page) => page.getByRole("dialog", { name: "Detalle del turno" });
+  const more = (page: Page) => detail(page).getByRole("button", { name: "Más acciones" });
+  const confirm = (page: Page) => detail(page).getByRole("button", { name: "Confirmar turno" });
+  const card = (page: Page) => list(page).locator('[data-appointment-id="1"]');
+
+  async function mockDay(page: Page, status: typeof statuses[number], withEarlier = false) {
+    const row = {
+      ...appointments[0], status, starts_at: at("16:30"), ends_at: at("17:00"),
+      duration_minutes: 30, cancellation_reason: null as string | null,
+    };
+    const earlier = withEarlier ? Array.from({ length: 12 }, (_, index) => {
+      const time = (slot: number) => at(String(9 + Math.floor(slot / 2)).padStart(2, "0") + (slot % 2 ? ":30" : ":00"));
+      return { ...row, id: index + 2, customer: appointments[index + 1].customer, customer_id: index + 2,
+        starts_at: time(index), ends_at: time(index + 1) };
+    }) : [];
+    await page.route(endpoint, route => route.fulfill({ json: row }));
+    await page.route("**/api/backend/api/v1/appointments?*", route => {
+      const filter = new URL(route.request().url()).searchParams.get("status");
+      const data = [...earlier, row].filter(item => !filter || filter === item.status);
+      return route.fulfill({ json: { data, page: { number: 0, size: 100, total_elements: data.length, total_pages: data.length ? 1 : 0 } } });
+    });
+    return row;
+  }
+
+  for (const [initial, action, label, target, badge, title] of [
+    ["PENDING", "confirm", "Confirmar turno", "CONFIRMED", "Confirmado", "Turno confirmado"],
+    ["PENDING", "cancel", "Cancelar turno", "CANCELLED", "Cancelado", "Turno cancelado"],
+    ["CONFIRMED", "cancel", "Cancelar turno", "CANCELLED", "Cancelado", "Turno cancelado"],
+    ["CONFIRMED", "complete", "Completar turno", "COMPLETED", "Completado", "Turno completado"],
+    ["CONFIRMED", "no-show", "Marcar ausente", "NO_SHOW", "Ausente", "Turno marcado como ausente"],
+  ] as const) {
+    test(`${initial} → ${target} · un solo envío, detalle y agenda sincronizados`, async ({ page }) => {
+      const row = await mockDay(page, initial, true);
+      const reason = action === "cancel" && initial === "PENDING" ? "El cliente avisó" : null;
+      let release!: () => void;
+      const pending = new Promise<void>(resolve => { release = resolve; });
+      let writes = 0;
+      await page.route(`${endpoint}/*`, async route => {
+        writes++;
+        const request = route.request();
+        expect(request.method()).toBe("POST");
+        expect(request.url().endsWith(`/appointments/1/${action}`)).toBe(true);
+        if (action === "cancel") expect(request.postDataJSON()).toEqual(reason ? { cancellation_reason: reason } : {});
+        else expect(request.postData()).toBeNull();
+        await pending;
+        row.status = target;
+        row.cancellation_reason = reason;
+        return route.fulfill({ json: { id: 1, status: target, cancellationReason: reason } });
+      });
+
+      await page.goto(`/agenda?date=${day}&staff=1`);
+      const position = () => list(page).evaluate(el => ({ page: scrollY, top: el.scrollTop }));
+      await card(page).evaluate(el => el.scrollIntoView({ block: "center" }));
+      const before = await position();
+      expect(before.page + before.top).toBeGreaterThan(0);
+      await card(page).click();
+      const drawer = detail(page);
+      await expect(drawer.getByRole("button", { name: initial === "PENDING" ? "Completar turno" : "Confirmar turno" })).toHaveCount(0);
+      const alert = page.getByRole("alertdialog");
+      const back = alert.getByRole("button", { name: "Volver" });
+      if (action === "cancel" || action === "no-show") {
+        await more(page).click();
+        await expect(page.getByRole("menuitem", { name: "Marcar ausente" })).toHaveCount(initial === "PENDING" ? 0 : 1);
+        await page.getByRole("menuitem", { name: label }).click();
+      } else if (action === "complete") {
+        await drawer.getByRole("button", { name: label }).click();
+      }
+      if (action !== "confirm") {
+        await expect(back).toBeFocused();
+        await expect(alert).toContainText("Cliente 1");
+        await expect(alert).toContainText("16:30");
+        if (action === "cancel") await alert.getByLabel("Motivo de cancelación (opcional)").fill(reason ? `  ${reason}  ` : "   ");
+        expect(writes).toBe(0);
+      }
+      try {
+        const submit = action === "confirm" ? confirm(page) : alert.getByRole("button", { name: label, exact: true });
+        await submit.dblclick();
+        await expect.poll(() => writes).toBe(1);
+        if (action === "confirm") await expect(more(page)).toBeDisabled();
+        else await expect(back).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(action === "confirm" ? drawer : alert).toBeVisible();
+      } finally {
+        release();
+      }
+
+      await expect(alert).toHaveCount(0);
+      await expect(drawer.getByTestId("floating-alert").getByRole("status")).toContainText(title);
+      await expectAdminNotice(page, { placement: "dialog" });
+      await expect(drawer.getByText(badge, { exact: true })).toBeVisible();
+      await expect(drawer.getByText("Cliente 1", { exact: true })).toBeVisible();
+      if (target === "CONFIRMED") {
+        await expect(drawer.getByRole("button", { name: "Completar turno" })).toBeFocused();
+      } else {
+        await expect(drawer.getByRole("button", { name: /Más acciones|Confirmar turno|Completar turno|Editar turno/ })).toHaveCount(0);
+        await expect(drawer.getByRole("button", { name: "Editar notas" })).toBeFocused();
+      }
+      await drawer.getByRole("button", { name: "Cerrar detalle" }).click();
+      await expect(page).toHaveURL(/date=2026-10-22&staff=1$/);
+      await expect(card(page)).toContainText(badge);
+      await expect.poll(position).toEqual(before);
+      await expectCardUncovered(page, 1);
+      if (action === "cancel") {
+        await card(page).click();
+        await expect(drawer.getByText("Cancelado", { exact: true })).toBeVisible();
+        if (reason) await expect(drawer.getByText(reason, { exact: true })).toBeVisible();
+        else await expect(drawer.getByText("Motivo de cancelación")).toHaveCount(0);
+      }
+      expect(writes).toBe(1);
+    });
+  }
+
+  test("permite volver de una cancelación con teclado, conserva el foco y descarta el motivo", async ({ page }) => {
+    await mockDay(page, "CONFIRMED");
+    let writes = 0;
+    await page.route(`${endpoint}/*`, route => { writes++; return route.abort(); });
+    await page.goto(`/agenda?date=${day}&appointment=1`);
+    const alert = page.getByRole("alertdialog");
+    const openCancel = async () => {
+      await more(page).press("Enter");
+      await page.getByRole("menuitem", { name: "Cancelar turno" }).press("Enter");
+      await expect(alert.getByRole("button", { name: "Volver" })).toBeFocused();
+    };
+    await openCancel();
+    const input = alert.getByLabel("Motivo de cancelación (opcional)");
+    await input.fill("Descartar este motivo");
+    const axe = await new AxeBuilder({ page }).include('[role="alertdialog"]').withTags(["wcag2a", "wcag2aa"]).analyze();
+    expect(axe.violations).toEqual([]);
+    await alert.getByRole("button", { name: "Volver" }).press("Enter");
+    await expect(more(page)).toBeFocused();
+    await openCancel();
+    await expect(input).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(more(page)).toBeFocused();
+    const complete = detail(page).getByRole("button", { name: "Completar turno" });
+    await complete.press("Enter");
+    await expect(alert.getByRole("button", { name: "Volver" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(complete).toBeFocused();
+    await more(page).press("Enter");
+    await page.getByRole("menuitem", { name: "Marcar ausente" }).press("Enter");
+    await alert.getByRole("button", { name: "Volver" }).press("Enter");
+    await expect(more(page)).toBeFocused();
+    await expect(detail(page).getByText("Confirmado", { exact: true })).toBeVisible();
+    expect(writes).toBe(0);
+  });
+
+  test("un nombre largo permite leer el diálogo y volver sin desplazamiento horizontal", async ({ page }) => {
+    const row = await mockDay(page, "CONFIRMED");
+    row.customer = { ...row.customer, name: "Fernández".repeat(10) };
+    await page.goto(`/agenda?date=${day}&appointment=1`);
+    await more(page).click();
+    await page.getByRole("menuitem", { name: "Cancelar turno" }).click();
+    const alert = page.getByRole("alertdialog");
+    await expect(alert).toContainText(row.customer.name);
+    expect(await alert.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await alert.getByRole("button", { name: "Volver" }).click();
+    await expect(more(page)).toBeFocused();
+  });
+
+  test("avisa cuando el turno deja de coincidir con los filtros y mantiene fecha y filtros al cerrar", async ({ page }) => {
+    const row = await mockDay(page, "PENDING");
+    await page.route(`${endpoint}/confirm`, route => {
+      row.status = "CONFIRMED";
+      return route.fulfill({ json: { id: 1, status: row.status } });
+    });
+    await page.goto(`/agenda?date=${day}&staff=1&status=PENDING`);
+    await card(page).click();
+    await confirm(page).click();
+    await expect(detail(page).getByTestId("floating-alert")).toContainText(/filtro/);
+    await expect(detail(page).getByText("Confirmado", { exact: true })).toBeVisible();
+    await detail(page).getByRole("button", { name: "Cerrar detalle" }).click();
+    await expect(page).toHaveURL(/date=2026-10-22&staff=1&status=PENDING$/);
+    await expect(page.getByText("No hay coincidencias", { exact: true })).toBeVisible();
+  });
+
+  test("si falla el GET tras confirmar, informa el éxito y permite reintentar sólo la lectura", async ({ page }) => {
+    const row = await mockDay(page, "PENDING");
+    let writes = 0;
+    await page.route(`${endpoint}/confirm`, async route => {
+      writes++;
+      row.status = "CONFIRMED";
+      await page.route(endpoint, get => get.fulfill({ status: 503, json: {} }), { times: 1 });
+      await route.fulfill({ json: { id: row.id, status: row.status } });
+    });
+    await page.goto(`/agenda?date=${day}&appointment=1`);
+    await confirm(page).click();
+    const drawer = detail(page);
+    await expect(drawer.getByTestId("floating-alert")).toContainText("Turno confirmado");
+    await expect(confirm(page)).toHaveCount(0);
+    await drawer.getByRole("button", { name: "Reintentar detalle" }).click();
+    await expect(drawer.getByText("Confirmado", { exact: true })).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Completar turno" })).toBeEnabled();
+    expect(writes).toBe(1);
+  });
+
+  test("espera la reconexión antes de habilitar nuevas acciones tras perder la respuesta", async ({ page, context }) => {
+    const row = await mockDay(page, "PENDING");
+    let writes = 0;
+    await page.route(`${endpoint}/confirm`, async route => {
+      writes++;
+      row.status = "CONFIRMED";
+      await context.setOffline(true);
+      await page.waitForFunction(() => !navigator.onLine);
+      await route.abort();
+    });
+    await page.goto(`/agenda?date=${day}&appointment=1`);
+    await confirm(page).click();
+    try {
+      await expect(detail(page).getByText(/Sin conexión/)).toBeVisible();
+      await expect(confirm(page)).toBeDisabled();
+      await expect(more(page)).toBeDisabled();
+    } finally {
+      await context.setOffline(false);
+    }
+    await expect(detail(page).getByText("Confirmado", { exact: true })).toBeVisible();
+    await expect(detail(page).getByRole("button", { name: "Completar turno" })).toBeEnabled();
+    expect(writes).toBe(1);
+  });
+
+  test("un 404 tardío después de volver atrás mantiene abierto el nuevo detalle", async ({ page }) => {
+    const row = await mockDay(page, "PENDING", true);
+    await page.route("**/api/backend/api/v1/appointments/2", route => route.fulfill({
+      json: { ...row, id: 2, customer: appointments[1].customer, customer_id: 2 },
+    }));
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route(`${endpoint}/confirm`, async route => {
+      await pending;
+      await route.fulfill({ status: 404, json: { code: "NOT_FOUND" } });
+    });
+    await page.goto(`/agenda?date=${day}&staff=1`);
+    await card(page).click();
+    await confirm(page).click();
+    await expect(more(page)).toBeDisabled();
+    await page.goBack();
+    await list(page).locator('[data-appointment-id="2"]').click();
+    await expect(detail(page).getByText("Cliente 2", { exact: true })).toBeVisible();
+    const refreshed = page.waitForResponse("**/api/backend/api/v1/appointments?*");
+    release();
+    await refreshed;
+    await expect(page).toHaveURL(/appointment=2$/);
+    await expect(detail(page).getByText("Cliente 2", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("floating-alert")).toHaveCount(0);
+  });
+
+  for (const error of [401, 403, 404, 409, "red"] as const) {
+    test(`confirmar ante ${error} · sin reintento ni éxito falso`, async ({ page }) => {
+      const row = await mockDay(page, "PENDING");
+      let writes = 0;
+      await page.route(`${endpoint}/confirm`, async route => {
+        writes++;
+        if (error === "red") {
+          // La respuesta se perdió después de que el servidor aplicó el cambio.
+          row.status = "CONFIRMED";
+          return route.abort();
+        }
+        if (error === 401) await session(page, true);
+        if (error === 409) row.status = "CANCELLED";
+        const codes = { 401: "UNAUTHORIZED", 403: "FORBIDDEN", 404: "NOT_FOUND", 409: "INVALID_STATE_TRANSITION" };
+        return route.fulfill({ status: error, json: { code: codes[error] } });
+      });
+      await page.goto(`/agenda?date=${day}&staff=1&appointment=1`);
+      await confirm(page).click();
+      const drawer = detail(page);
+      if (error === 401) {
+        await expect(page).toHaveURL(/login/);
+      } else if (error === 404) {
+        await expect(drawer).toHaveCount(0);
+        await expect(page).toHaveURL(/date=2026-10-22&staff=1$/);
+        await expect(page.getByTestId("floating-alert")).toContainText(/ya no está disponible/);
+      } else {
+        const message = error === 403 ? /No tenés permiso/ : error === 409 ? /estado.*cambió/i : /No pudimos confirmar el cambio/;
+        await expect(drawer.getByTestId("floating-alert").getByRole("alert")).toContainText(message);
+        const badge = error === 403 ? "Pendiente" : error === 409 ? "Cancelado" : "Confirmado";
+        await expect(drawer.getByText(badge, { exact: true })).toBeVisible();
+        if (error !== 403) await expect(confirm(page)).toHaveCount(0);
+        await drawer.getByRole("button", { name: "Cerrar detalle" }).click();
+        await expect(card(page)).toContainText(badge);
+      }
+      expect(writes).toBe(1);
+    });
+  }
 });

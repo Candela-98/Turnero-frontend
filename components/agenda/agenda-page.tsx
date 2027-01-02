@@ -13,7 +13,7 @@ import { getBusiness } from "@/lib/business/api";
 import { getDayAppointments, statusLabels, type AgendaFilters, type Appointment } from "@/lib/appointments/api";
 import { useAgendaClock } from "@/lib/appointments/use-agenda-clock";
 import { businessDate, validDate } from "@/lib/appointments/dates";
-import { appointmentKeys, getAgendaStaff } from "@/lib/appointments/queries";
+import { appointmentKeys, getAgendaStaff, refreshAppointmentLists } from "@/lib/appointments/queries";
 import { AgendaDesktopFilters } from "./agenda-desktop-filters";
 import { AgendaDateNav } from "./agenda-date-nav";
 import { AgendaFiltersDialog } from "./agenda-filters";
@@ -72,10 +72,6 @@ export function AgendaPage() {
     if (nextFilters.status !== "ALL") next.set("status", nextFilters.status);
     router.replace(`/agenda?${next}`, { scroll: false });
   }
-  function refreshAppointments() {
-    void client.invalidateQueries({ queryKey: ["appointments", business?.id] });
-    void client.invalidateQueries({ queryKey: ["appointment-availability", business?.id] });
-  }
   function showSavedAppointment(saved: SavedAppointment, kind: AppointmentSaveKind) {
     const staffFilter = filters.staff === String(saved.staffMemberId) ? filters.staff : "";
     const statusFilter = filters.status === saved.status ? filters.status : "ALL";
@@ -86,7 +82,7 @@ export function AgendaPage() {
     pendingCard.current = { id: saved.id, date: nextDate, filters: nextFilters, reveal,
       pageY: openedId.current === saved.id ? openedPageY.current : null };
     setNotice({ title: kind === "created" ? "Turno creado" : "Turno actualizado", reveal });
-    refreshAppointments();
+    void refreshAppointmentLists(client, business?.id);
     if (kind !== "created") {
       // PATCH returns a summary. Reopening must wait for the full, updated detail.
       client.removeQueries({ queryKey: appointmentKeys.detail(business?.id, saved.id), exact: true });
@@ -169,12 +165,15 @@ export function AgendaPage() {
       dismissLabel="Cerrar aviso" onDismiss={() => setNotice(undefined)}>
       {notice.error ? "Actualizamos la agenda. Revisá el turno y sus datos antes de volver a intentar." : "Ya podés consultarlo en la agenda."}
     </FloatingAlert>}
-    <AppointmentDetail key={params.get("appointment")} onSaved={showSavedAppointment}
+    <AppointmentDetail key={params.get("appointment")} onSaved={showSavedAppointment} mobile={mobile} statusFilter={filters.status}
       onMissing={() => {
+        void refreshAppointmentLists(client, business?.id);
+        client.removeQueries({ queryKey: appointmentKeys.detail(business?.id, Number(params.get("appointment"))), exact: true });
+        // Back navigation may have opened another appointment while the request was in flight.
+        const current = new URL(window.location.href);
+        if (current.pathname !== "/agenda" || current.searchParams.get("appointment") !== params.get("appointment")) return;
         openedId.current = null;
         navigate(date);
-        refreshAppointments();
-        void client.invalidateQueries({ queryKey: appointmentKeys.detail(business?.id, Number(params.get("appointment"))) });
         setNotice({ title: "El turno o uno de sus datos ya no está disponible", error: true });
       }} rawId={params.get("appointment")} timezone={timezone} onClose={()=>{
       if(openedId.current!==null) { router.back(); } else { const next=new URLSearchParams(params.toString());next.delete("appointment");router.replace(`/agenda${next.size?`?${next}`:""}`,{scroll:false}); }

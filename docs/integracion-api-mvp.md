@@ -81,6 +81,13 @@ La librería concreta puede incorporarse cuando empiece la primera integración 
 - Enviar a `PATCH /api/v1/appointments/{id}` solo las diferencias en `customer_id`, `staff_member_id`, `service_offering_id`, `starts_at`, `customer_notes` e `internal_notes`. Una nota en `null` se borra. El backend resuelve duración, precio y fin.
 - La respuesta de escritura usa camelCase y hora local del negocio. Usar esa fecha para navegar e invalidar agenda, disponibilidad y detalle. Ante conflicto conservar los datos del formulario y renovar la disponibilidad.
 
+## TURN-75 — Gestionar estados
+
+- Enviar un único `POST /api/v1/appointments/{id}/{acción}` al BFF. Usar `confirm` para un pendiente, `complete` o `no-show` para un confirmado y `cancel` para cualquiera de los dos.
+- Solo `cancel` lleva cuerpo. Enviar el motivo recortado en `cancellation_reason` o `{}` si queda vacío. Los estados `CANCELLED`, `COMPLETED` y `NO_SHOW` son terminales. El PATCH de edición se mantiene separado.
+- El POST devuelve un resumen. Volver a consultar el detalle enriquecido por ID y renovar agenda, disponibilidad y dashboard del negocio. La clave `["dashboard", businessId]` queda prevista para la futura integración de esa pantalla.
+- Ante `409 INVALID_STATE_TRANSITION` o pérdida de la respuesta, volver a leer antes de ofrecer acciones. Evitar reintentos automáticos del POST. Ante `404`, cerrar el panel, retirar el detalle de caché y refrescar la agenda.
+
 ## Fechas, horarios y dinero
 
 - La zona horaria del negocio es la fuente para agenda y fechas operativas; no asumir la zona del navegador.
