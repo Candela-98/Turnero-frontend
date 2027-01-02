@@ -109,3 +109,5 @@ En Agenda, si el aviso de éxito tapa la tarjeta editada, ubicarlo 12 px por enc
 ### Acciones del turno (TURN-75)
 
 En el pie del detalle, dejar la acción principal a lo ancho y «Más acciones» a la derecha con un área táctil de 44 × 44 px. El menú incluye la edición y las demás transiciones disponibles. Para turnos cerrados mostrar solo «Editar notas». El aviso se ubica arriba de la fila de botones dentro del panel.
+
+Al escribir el motivo de cancelación, `ConfirmActionDialog` usa `fitVisualViewport` para ajustar la posición y el alto al espacio que deja libre el teclado. Verificar que «Volver» y «Cancelar turno» queden accesibles con el teclado abierto.

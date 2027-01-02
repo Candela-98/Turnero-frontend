@@ -1472,6 +1472,36 @@ test.describe("TURN-75 · cambios de estado desde el detalle", () => {
     expect(writes).toBe(0);
   });
 
+  test("al escribir el motivo mantiene los botones por encima del teclado virtual", async ({ page }) => {
+    await mockDay(page, "PENDING");
+    await page.goto(`/agenda?date=${day}&appointment=1`);
+    await more(page).click();
+    await page.getByRole("menuitem", { name: "Cancelar turno" }).click();
+    const alert = page.getByRole("alertdialog");
+    await alert.getByLabel("Motivo de cancelación (opcional)").fill("Cambio de planes");
+    // Simulate Chrome's keyboard, which shrinks and pans only the visual viewport.
+    const keyboard = { top: 20, height: 402 };
+    await page.evaluate(({ top, height }) => {
+      const viewport = window.visualViewport!;
+      Object.defineProperties(viewport, {
+        height: { value: height, configurable: true },
+        offsetTop: { value: top, configurable: true },
+      });
+      viewport.dispatchEvent(new Event("resize"));
+    }, keyboard);
+    const box = (await alert.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(keyboard.top);
+    expect(box.y + box.height).toBeLessThanOrEqual(keyboard.top + keyboard.height);
+    for (const name of ["Volver", "Cancelar turno"]) {
+      const button = alert.getByRole("button", { name });
+      const rect = (await button.boundingBox())!;
+      expect(rect.y + rect.height).toBeLessThanOrEqual(box.y + box.height);
+      await button.click({ trial: true });
+    }
+    await alert.getByRole("button", { name: "Volver" }).click();
+    await expect(more(page)).toBeFocused();
+  });
+
   test("un nombre largo permite leer el diálogo y volver sin desplazamiento horizontal", async ({ page }) => {
     const row = await mockDay(page, "CONFIRMED");
     row.customer = { ...row.customer, name: "Fernández".repeat(10) };
@@ -1597,7 +1627,7 @@ test.describe("TURN-75 · cambios de estado desde el detalle", () => {
         await expect(page).toHaveURL(/date=2026-10-22&staff=1$/);
         await expect(page.getByTestId("floating-alert")).toContainText(/ya no está disponible/);
       } else {
-        const message = error === 403 ? /No tenés permiso/ : error === 409 ? /estado.*cambió/i : /No pudimos confirmar el cambio/;
+        const message = error === 403 ? /No tenés permiso/ : error === 409 ? /estado.*cambió/i : /No recibimos confirmación del servidor/;
         await expect(drawer.getByTestId("floating-alert").getByRole("alert")).toContainText(message);
         const badge = error === 403 ? "Pendiente" : error === 409 ? "Cancelado" : "Confirmado";
         await expect(drawer.getByText(badge, { exact: true })).toBeVisible();

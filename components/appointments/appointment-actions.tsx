@@ -64,7 +64,7 @@ export function useAppointmentTransition(onMissing: () => void, statusFilter: Ag
         // A failed connection can hide a committed write. Read back before allowing another action.
         result = status === 409
           ? { error: true, title: "El estado del turno cambió.", description: "Revisá el detalle antes de continuar." }
-          : { error: true, title: "No pudimos confirmar el cambio.", description: "Revisá el estado antes de volver a intentarlo." };
+          : { error: true, title: "No recibimos confirmación del servidor.", description: "Revisá el estado actualizado del turno." };
       }
       await refreshAppointmentStatus(client, business.id, appointment.id);
       setNotice(result);
@@ -142,7 +142,7 @@ export function AppointmentActions({ appointment, timezone, mobile, refreshing, 
         {mobile && moreActions}
       </div>
       {confirming && confirmation && (
-        <ConfirmActionDialog open title={confirmation.question} cancelLabel="Volver"
+        <ConfirmActionDialog open title={confirmation.question} cancelLabel="Volver" fitVisualViewport={confirming === "cancel"}
           description={`${appointment.customerName} · ${compactDate(businessDate(timezone, new Date(appointment.startsAt)))} · ${clockTime(appointment.startsAt, timezone)}. ${confirmation.consequence} Esta acción no se puede deshacer.`}
           onOpenChange={open => { if (!open) { setConfirming(undefined); setReason(""); } }}
           confirmLabel={pending ? confirmation.pending : confirmation.label}
